@@ -18,52 +18,42 @@ Welcome to the HEAL project! This repository contains the code and resources for
 
 To access the HEAL Tool, visit the [HEAL Tool website](https://healstrata.com) and refer to the subsections below.
 
-## Health Outcome
+## Using the workbench
 
-To start, enter a health outcome option from the dropdown menu. The available options include:
+Choose **Compare two plans** to compare existing and proposed top-down images of
+the same site, or **Single plan** to estimate prevalence for one image. Sample
+images and site coordinates are provided for exploration; replace them with
+your own inputs for an actual analysis. Enter the site's latitude, longitude,
+vertical length and horizontal width in meters, and select one or more health
+outcomes. The workbench resamples each image to one pixel per meter before
+sending it to the prediction API.
 
-- Diabetes
-- Chronic Obstructive Pulmonary Disease (COPD)
-- Physical Inactivity
-- Stroke
-- Poor Mental Health
-- Coronary Heart Disease (CHD)
+Run the prediction to see estimated prevalence and any warnings about the
+model's training range or geographic coverage. The landscape
+panel displays the metrics computed from each full-resolution processed image.
+Its green-cover overlay is a sampled preview using the model's classification
+rule; the displayed metrics are calculated by the API, not from the preview.
+The API also returns these values in `landscape_metrics` alongside each
+prediction.
 
-This outcome will be the health metric that the tool will analyze in relation to urban greenspace data.
+The results are uncertain and describe associations across census tracts, not
+the causal effect of building a plan or an individual diagnosis. The API also
+returns prediction intervals for individual estimates. The greenspace form
+scorecard compares six measured metrics with rounded means and
+standard deviations from the 4,080-tract reference dataset. Its scores assume a
+normal distribution and use the prototype's preferred direction for each
+metric; they are not empirical percentiles or validated rankings of health or
+interventions. Use the suggested design moves as prompts for site-specific
+judgment.
 
-<img src="assets/health_outcome.png" alt="Health Outcome" width="500">
-
-## Latitude and Longitude
-
-Enter the latitude and longitude coordinates for the area you want to analyze. The tool will use these coordinates to map urban greenspace data to the specified location.
-
-<img src="assets/latitude_and_longitude.png" alt="Latitude and Longitude" width="500">
-
-## Length and Width
-
-Enter the length and width in meters of the area you want to analyze. The tool will use these dimensions to define the boundaries of the analysis area.
-
-<img src="assets/length_and_width.png" alt="Length and Width" width="500">
-
-## Comparison Mode
-
-Select between two comparison modes:
-
-### Compare Two Images
-
-Upload two top-down images of urban greenspace areas to compare their impact on the selected health outcome. The tool will analyze the greenspace differences between the two images and output either a positive or negative impact on average health outcome prevalence within a census tract.
-
-<img src="assets/comparison_mode_one.png" alt="Comparison Mode One" width="500">
-
-### Raw Percentage for One Image
-
-Upload a single top-down image of an urban greenspace area to analyze its impact on the selected health outcome. The tool will calculate the raw average prevalence for the health outcome within a census tract.
-
-<img src="assets/comparison_mode_two.png" alt="Comparison Mode Two" width="500">
-
-## Results
-
-The tool will output a prevalence percentage as well as a summary statement. For example,
+For comparison plans, the workbench estimates differences in cases for an
+illustrative community of 1,000 residents and multiplies them by editable
+annual costs per person. The cost sources are listed in the results. Default
+costs come from different years and use different cost measures; they are not
+inflation-adjusted. The undiscounted 10-year estimate assumes the annual amount
+remains constant. Totals sum across outcomes, which may overlap, including
+physical inactivity as a risk factor. They can double-count people and costs.
+These estimates are not new annual cases or demonstrated causal savings.
 
 ## Feedback
 

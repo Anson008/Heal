@@ -31,6 +31,8 @@ a 500 x 400 m site becomes a 500 x 400 px image.
 The model was fitted on census tracts in five US metropolitan areas (New York,
 Los Angeles, Miami, San Antonio, Seattle) covering 50-3000 ha. Requests outside
 that envelope still return a prediction; `warnings` says why it is weaker.
+`landscape_metrics` contains the measurements computed from the uploaded image
+and used for the prediction, at the required one-metre resolution.
 """
 
 router = APIRouter()
@@ -92,7 +94,7 @@ async def predict_health(
         raise HTTPException(400, "Invalid latitude")
 
     decoded = _open(image, await image.read() if image else b"")
-    value, hectares, bounds, notes = predict.predict(
+    value, hectares, bounds, notes, metrics = predict.predict(
         bundle, decoded, longitude, latitude
     )
 
@@ -105,4 +107,5 @@ async def predict_health(
         prediction_interval=bounds,
         interval_confidence=predict.CONFIDENCE,
         warnings=notes,
+        landscape_metrics=metrics,
     )

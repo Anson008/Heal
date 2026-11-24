@@ -15,3 +15,4 @@ class Prediction(BaseModel):
     prediction_interval: list[float] | None
     interval_confidence: float
     warnings: list[str]
+    landscape_metrics: dict[str, float]

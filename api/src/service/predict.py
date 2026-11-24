@@ -149,4 +149,5 @@ def predict(bundle: Bundle, image, longitude: float, latitude: float):
         hectares,
         interval(bundle, value),
         warnings(bundle, metrics, hectares, latitude, longitude),
+        metrics,
     )
