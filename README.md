@@ -54,6 +54,10 @@ inflation-adjusted. The undiscounted 10-year estimate assumes the annual amount
 remains constant. Totals sum across outcomes, which may overlap, including
 physical inactivity as a risk factor. They can double-count people and costs.
 These estimates are not new annual cases or demonstrated causal savings.
+For a single plan, the same illustrative population and editable costs are used
+to estimate residents affected and annual costs from predicted prevalence; these
+are not measured community costs. The same overlap and cost-source limitations
+apply.
 
 ## Feedback
 

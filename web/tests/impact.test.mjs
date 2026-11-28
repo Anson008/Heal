@@ -5,7 +5,24 @@ import ts from "typescript";
 
 const source = await readFile(new URL("../src/impact.ts", import.meta.url), "utf8");
 const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext } }).outputText;
-const { calculateImpact, parseCost, formatCost, unformatCost, changeDirection, totalImpact, tenYearSavings, savingsBarPercent } = await import(`data:text/javascript;base64,${Buffer.from(js).toString("base64")}`);
+const { calculateImpact, calculateBurden, totalBurden, parseCost, formatCost, unformatCost, changeDirection, totalImpact, tenYearSavings, savingsBarPercent } = await import(`data:text/javascript;base64,${Buffer.from(js).toString("base64")}`);
+
+test("single-plan burden uses prevalence per 1,000 and unrounded editable costs", () => {
+  const first = calculateBurden(12.345, 1000.5);
+  assert.equal(first.affectedResidents, 123.45);
+  assert.equal(first.annualCost, 123.45 * 1000.5);
+  const second = calculateBurden(5, 0);
+  assert.equal(second.annualCost, 0);
+  assert.equal(totalBurden([first, second]).affectedResidents, 173.45);
+  assert.equal(totalBurden([first, second]).annualCost, first.annualCost);
+});
+
+test("single-plan burden reports unavailable costs and overflow", () => {
+  assert.equal(calculateBurden(5, null).annualCost, null);
+  assert.equal(calculateBurden(100, Number.MAX_VALUE).annualCost, null);
+  assert.equal(totalBurden([calculateBurden(10, 5), calculateBurden(5, null)]).annualCost, null);
+  assert.equal(totalBurden([calculateBurden(10, Number.MAX_VALUE / 100), calculateBurden(10, Number.MAX_VALUE / 100)]).annualCost, null);
+});
 
 test("formats costs without rounding and accepts properly grouped values", () => {
   assert.equal(formatCost("12022"), "12,022");

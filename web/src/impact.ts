@@ -27,6 +27,21 @@ export function calculateImpact(before: number, after: number, cost: number | nu
   return { change, fewerResidents, savings: savings !== null && Number.isFinite(savings) ? savings : null };
 }
 
+export function calculateBurden(prevalence: number, cost: number | null) {
+  const affectedResidents = prevalence / 100 * COMMUNITY_POPULATION;
+  const annualCost = cost === null ? null : affectedResidents * cost;
+  return { affectedResidents, annualCost: annualCost !== null && Number.isFinite(annualCost) ? annualCost : null };
+}
+
+export function totalBurden(rows: ReturnType<typeof calculateBurden>[]) {
+  const affectedResidents = rows.reduce((total, row) => total + row.affectedResidents, 0);
+  const annualCost = rows.reduce<number | null>(
+    (total, row) => total === null || row.annualCost === null ? null : total + row.annualCost,
+    0,
+  );
+  return { affectedResidents, annualCost: annualCost !== null && Number.isFinite(annualCost) ? annualCost : null };
+}
+
 export function totalImpact(rows: ReturnType<typeof calculateImpact>[]) {
   const fewerResidents = rows.reduce((total, row) => total + row.fewerResidents, 0);
   const savings = rows.reduce<number | null>(

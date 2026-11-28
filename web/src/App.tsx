@@ -7,12 +7,14 @@ import Scorecard from "./GreenspaceScorecard";
 import { METRICS, type Metrics } from "./scorecard";
 import {
   calculateImpact,
+  calculateBurden,
   changeDirection,
   COMMUNITY_POPULATION,
   formatCost,
   parseCost,
   savingsBarPercent,
   tenYearSavings,
+  totalBurden,
   totalImpact,
   unformatCost,
 } from "./impact";
@@ -47,7 +49,7 @@ type Prediction = {
   landscape_metrics: Metrics;
 };
 type Row = { outcome: Outcome; before: Prediction; after?: Prediction };
-type Run = { mode: Mode; rows: Row[]; images: File[] };
+type Run = { mode: Mode; rows: Row[]; images: File[]; width: number };
 
 const COSTS: Record<
   Outcome,
@@ -258,11 +260,13 @@ function PlanPreview({
   label,
   metrics,
   showMask,
+  widthMeters,
 }: {
   file: File;
   label: "Existing" | "Proposed" | "Plan";
   metrics: Metrics;
   showMask: boolean;
+  widthMeters?: number;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [error, setError] = useState<string | null>(null);
@@ -327,8 +331,14 @@ function PlanPreview({
       URL.revokeObjectURL(url);
     };
   }, [file, showMask]);
+  const scaleTarget = widthMeters === undefined ? 0 : widthMeters / 4;
+  const scaleMagnitude = scaleTarget > 0 ? 10 ** Math.floor(Math.log10(scaleTarget)) : 1;
+  const scaleMeters = [1, 2, 5, 10].reduce((best, value) =>
+    Math.abs(value * scaleMagnitude - scaleTarget) < Math.abs(best - scaleTarget)
+      ? value * scaleMagnitude
+      : best, scaleMagnitude);
   return (
-    <div className="wb-plan">
+    <div className={`wb-plan${widthMeters !== undefined ? " wb-plan--single" : ""}`}>
       <div className="wb-plan-title">
         <span
           className={`wb-plan-swatch ${label === "Proposed" ? "wb-plan-swatch--proposed" : "wb-plan-swatch--existing"}`}
@@ -339,11 +349,19 @@ function PlanPreview({
           Greenspace {metrics.PLAND.toFixed(1)}%
         </span>
       </div>
-      <canvas
-        ref={canvas}
-        role="img"
-        aria-label={`${label} processed image${showMask ? ", sampled green cover highlighted" : ""}`}
-      />
+      <div className="wb-plan-canvas">
+        <canvas
+          ref={canvas}
+          role="img"
+          aria-label={`${label} processed image${showMask ? ", sampled green cover highlighted" : ""}`}
+        />
+        {widthMeters !== undefined && (
+          <div className="wb-plan-scale">
+            <i style={{ width: `${scaleMeters / widthMeters * 100}%` }} />
+            <span>{scaleMeters >= 1000 ? `${scaleMeters / 1000} km` : `${scaleMeters} m`}</span>
+          </div>
+        )}
+      </div>
       {error && <p role="alert">{error}</p>}
       <div className="wb-metrics">
         {METRICS.map(({ key, label: name, unit }) => (
@@ -462,7 +480,7 @@ function App() {
         }
         rows.push({ outcome, before: predictions[0], after: predictions[1] });
       }
-      setRun({ mode, rows, images });
+      setRun({ mode, rows, images, width: x });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Prediction failed.");
     } finally {
@@ -493,6 +511,10 @@ function App() {
         })
       : [];
   const impactTotal = totalImpact(impactRows);
+  const burdenRows = run?.mode === "single"
+    ? run.rows.map((row) => calculateBurden(row.before.prediction, parseCost(costs[row.outcome])))
+    : [];
+  const burdenTotal = totalBurden(burdenRows);
   const leadingSavings = impactRows.reduce<{ index: number; savings: number } | null>(
     (best, row, index) =>
       row.savings !== null &&
@@ -506,8 +528,28 @@ function App() {
     (max, row) => row.savings === null ? max : Math.max(max, Math.abs(row.savings)),
     0,
   );
+  const maxAnnualCost = burdenRows.reduce(
+    (max, row) => row.annualCost === null ? max : Math.max(max, Math.abs(row.annualCost)),
+    0,
+  );
   const tenYearTotal = tenYearSavings(impactTotal.savings);
   const area = (Number(length) * Number(width)) / 10000;
+  const costInput = (outcome: Outcome) => (
+    <input
+      className="wb-cost-input"
+      type="text"
+      inputMode="decimal"
+      value={editingCost === outcome ? unformatCost(costs[outcome]) : formatCost(costs[outcome])}
+      aria-label={`Annual cost per person, ${OUTCOMES[outcome]}`}
+      aria-invalid={parseCost(costs[outcome]) === null}
+      onFocus={() => setEditingCost(outcome)}
+      onBlur={() => setEditingCost(null)}
+      onChange={(event) => {
+        const value = event.target.value;
+        setCosts((current) => ({ ...current, [outcome]: value }));
+      }}
+    />
+  );
   return (
     <div className="workbench">
       <header className="wb-header">
@@ -574,7 +616,7 @@ function App() {
                     Single plan
                   </button>
                 </div>
-                <div className="wb-uploads" data-tut="imagery">
+                <div className={`wb-uploads${mode === "single" ? " wb-uploads--single" : ""}`} data-tut="imagery">
                   {mode === "compare" ? (
                     <>
                       <ImageInput
@@ -728,6 +770,7 @@ function App() {
                     label={run.mode === "compare" ? "Existing" : "Plan"}
                     metrics={run.rows[0].before.landscape_metrics}
                     showMask={showMask}
+                    widthMeters={run.mode === "single" ? run.width : undefined}
                   />
                   {run.mode === "compare" && run.rows[0].after && (
                     <PlanPreview
@@ -763,14 +806,16 @@ function App() {
             <div className="wb-card-heading">
               <div>
                 <h1>
-                  {run?.mode === "single"
-                    ? "Predicted health prevalence"
+                  {mode === "single"
+                    ? "Predicted health burden"
                     : "Health impact and annual savings"}
                 </h1>
                 <p>
                   {run?.mode === "compare"
                     ? `Proposed vs existing · per year · illustrative community of ${COMMUNITY_POPULATION.toLocaleString()} residents`
-                    : "Model estimates for the selected outcomes"}
+                    : run?.mode === "single"
+                      ? `Single plan · per year · illustrative community of ${COMMUNITY_POPULATION.toLocaleString()} residents`
+                      : "Model estimates for the selected outcomes"}
                 </p>
               </div>
             </div>
@@ -832,13 +877,34 @@ function App() {
                     </p>
                   </>
                 )}
+                {run.mode === "single" && (
+                  <>
+                    <div className="wb-impact-headlines">
+                      <div className="wb-impact-money">
+                        <span>ANNUAL HEALTHCARE COST OF THESE CONDITIONS</span>
+                        <strong>{burdenTotal.annualCost === null ? "Unavailable" : dollars.format(burdenTotal.annualCost)}</strong>
+                        <small>Add a proposed plan to see savings</small>
+                      </div>
+                      <div>
+                        <span>RESIDENTS AFFECTED</span>
+                        <strong>{residents.format(burdenTotal.affectedResidents)}</strong>
+                        <small>sum across counted conditions</small>
+                      </div>
+                    </div>
+                    <p className="wb-impact-story">
+                      For a single plan, HEAL reports estimated prevalence for
+                      each selected outcome. Switch to <strong>Compare two plans</strong>{" "}
+                      to estimate differences associated with a design change.
+                    </p>
+                  </>
+                )}
                 <div className="wb-table-wrap">
                   <table>
                     <thead>
                       <tr>
                         <th>Outcome</th>
                         <th>
-                          {run.mode === "compare" ? "Existing" : "Prevalence"}
+                          {run.mode === "compare" ? "Existing" : "Predicted prevalence"}
                         </th>
                         {run.mode === "compare" && (
                           <>
@@ -847,6 +913,15 @@ function App() {
                             <th>Fewer residents/YR</th>
                             <th>Cost per person/YR</th>
                             <th>Savings/YR</th>
+                          </>
+                        )}
+                        {run.mode === "single" && (
+                          <>
+                            <th aria-hidden="true"></th>
+                            <th aria-hidden="true"></th>
+                            <th>Residents affected</th>
+                            <th>Cost per person/YR</th>
+                            <th>Annual cost</th>
                           </>
                         )}
                       </tr>
@@ -886,29 +961,7 @@ function App() {
                                       {residents.format(impact.fewerResidents)}
                                     </td>
                                     <td>
-                                      <input
-                                        className="wb-cost-input"
-                                        type="text"
-                                        inputMode="decimal"
-                                        value={
-                                          editingCost === outcome
-                                            ? unformatCost(costs[outcome])
-                                            : formatCost(costs[outcome])
-                                        }
-                                        aria-label={`Annual cost per person, ${OUTCOMES[outcome]}`}
-                                        aria-invalid={
-                                          parseCost(costs[outcome]) === null
-                                        }
-                                        onFocus={() => setEditingCost(outcome)}
-                                        onBlur={() => setEditingCost(null)}
-                                        onChange={(event) => {
-                                          const value = event.target.value;
-                                          setCosts((current) => ({
-                                            ...current,
-                                            [outcome]: value,
-                                          }));
-                                        }}
-                                      />
+                                      {costInput(outcome)}
                                     </td>
                                     <td>
                                       {impact.savings === null
@@ -923,11 +976,28 @@ function App() {
                                   </>
                                 );
                               })()}
+                            {run.mode === "single" && (
+                              <>
+                                <td aria-hidden="true"></td>
+                                <td aria-hidden="true"></td>
+                                <td>{residents.format(burdenRows[index].affectedResidents)}</td>
+                                <td>{costInput(outcome)}</td>
+                                <td>
+                                  {burdenRows[index].annualCost === null
+                                    ? "Unavailable"
+                                    : <div className="wb-savings wb-annual-cost">
+                                        <span className="wb-savings-track" aria-hidden="true">
+                                          <span className="wb-savings-bar" style={{ width: `${savingsBarPercent(burdenRows[index].annualCost, maxAnnualCost)}%` }} />
+                                        </span>
+                                        <span>{dollars.format(burdenRows[index].annualCost)}</span>
+                                      </div>}
+                                </td>
+                              </>
+                            )}
                           </tr>
                         ),
                       )}
                     </tbody>
-                    {run.mode === "compare" && (
                       <tfoot>
                         <tr>
                           <th scope="row">Total</th>
@@ -935,22 +1005,21 @@ function App() {
                           <td></td>
                           <td></td>
                           <td>
-                            {residents.format(impactTotal.fewerResidents)}
+                            {residents.format(run.mode === "compare" ? impactTotal.fewerResidents : burdenTotal.affectedResidents)}
                           </td>
                           <td></td>
                           <td>
-                            {impactTotal.savings === null
-                              ? "Unavailable"
-                              : <span className={impactTotal.savings > 0 ? "wb-savings--positive" : "wb-savings--nonpositive"}>
-                                  {dollars.format(impactTotal.savings)}
-                                </span>}
+                            {run.mode === "compare"
+                              ? impactTotal.savings === null
+                                ? "Unavailable"
+                                : <span className={impactTotal.savings > 0 ? "wb-savings--positive" : "wb-savings--nonpositive"}>{dollars.format(impactTotal.savings)}</span>
+                              : burdenTotal.annualCost === null ? "Unavailable" : dollars.format(burdenTotal.annualCost)}
                           </td>
                         </tr>
                       </tfoot>
-                    )}
                   </table>
                 </div>
-                {run.mode === "compare" && (
+                {(
                   <>
                     <div className="wb-table-actions">
                       <button
@@ -960,14 +1029,18 @@ function App() {
                         Reset costs to defaults
                       </button>
                     </div>
-                    <p className="wb-savings-note">Bars show each amount's magnitude relative to the largest savings or cost increase.</p>
-                    {impactTotal.savings === null && (
+                    <p className="wb-savings-note">
+                      {run.mode === "compare"
+                        ? "Bars show each amount's magnitude relative to the largest savings or cost increase."
+                        : "Bars show annual cost relative to the largest annual cost."}
+                    </p>
+                    {(run.mode === "compare" ? impactTotal.savings === null : burdenTotal.annualCost === null) && (
                       <p className="wb-impact-error" role="alert">
                         Enter a non-negative cost for each outcome that produces
-                        a finite savings estimate.
+                        a finite {run.mode === "compare" ? "savings" : "annual cost"} estimate.
                       </p>
                     )}
-                    <p className="wb-disclaimer">
+                    {run.mode === "compare" ? <p className="wb-disclaimer">
                       Fewer residents = (existing prevalence − proposed
                       prevalence) × {COMMUNITY_POPULATION.toLocaleString()} /
                       100. Savings multiply that difference by the entered
@@ -979,7 +1052,14 @@ function App() {
                       factor, so costs may be double-counted. Default costs come
                       from different years and use different cost measures; they
                       are not inflation-adjusted.
-                    </p>
+                    </p> : <p className="wb-disclaimer">
+                      Residents affected = predicted prevalence × {COMMUNITY_POPULATION.toLocaleString()} / 100.
+                      Annual cost multiplies that estimate by the entered annual cost per person.
+                      Totals sum outcomes, not unique people; conditions can overlap and physical
+                      inactivity is a risk factor, so costs may be double-counted. Default costs
+                      come from different years and use different cost measures; they are not inflation-adjusted.
+                      These are illustrative estimates, not measured community costs.
+                    </p>}
                     <details className="wb-cost-sources">
                       <summary>Default annual cost sources</summary>
                       <ul>

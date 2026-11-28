@@ -83,6 +83,7 @@
 .wb-segment button { border: 0; border-radius: 6px; padding: 7px 6px; color: var(--wb-muted); background: transparent; }
 .wb-segment button[aria-pressed="true"] { color: var(--wb-ink); background: var(--wb-surface); font-weight: 600; box-shadow: 0 1px 2px #0002; }
 .wb-uploads, .wb-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.wb-uploads--single { grid-template-columns: minmax(0, 240px); }
 .wb-upload { position: relative; display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px; border: 1px dashed var(--wb-line); border-radius: 8px; background: var(--wb-sunk); cursor: pointer; }
 .wb-upload img, .wb-upload-placeholder { width: 52px; height: 52px; flex: none; border-radius: 5px; object-fit: cover; }
 .wb-upload-placeholder { display: grid; place-items: center; background: var(--wb-leaf-soft); color: var(--wb-leaf); font-size: 24px; }
@@ -114,6 +115,14 @@
 .wb-plan-swatch--proposed { background: var(--wb-after); }
 .wb-plan-share { margin-left: auto; color: var(--wb-leaf); }
 .wb-plan canvas { display: block; width: 100%; height: auto; }
+.wb-plan--single { display: grid; gap: 8px; max-width: 520px; border: 0; border-radius: 0; }
+.wb-plan--single .wb-plan-title { padding: 0; }
+.wb-plan--single .wb-plan-canvas { overflow: hidden; border: 1px solid var(--wb-line); border-radius: 8px; }
+.wb-plan--single .wb-metrics { overflow: hidden; border: 1px solid var(--wb-line); border-radius: 8px; }
+.wb-plan-canvas { position: relative; }
+.wb-plan-scale { position: absolute; left: 10px; bottom: 10px; display: flex; align-items: center; gap: 6px; width: 100%; pointer-events: none; color: #16231b; font: 10.5px "JetBrains Mono", monospace; }
+.wb-plan-scale i { height: 4px; border: 1px solid #16231b; border-top: 0; background: rgb(255 255 255 / .9); box-shadow: 0 0 0 3px rgb(255 255 255 / .9); }
+.wb-plan-scale span { padding: 3px 7px; border-radius: 4px; background: rgb(255 255 255 / .9); }
 .wb-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; background: var(--wb-line); }
 .wb-metrics div { min-width: 0; padding: 7px 9px; background: var(--wb-sunk); }
 .wb-metrics span, .wb-metrics strong { display: block; }
@@ -143,6 +152,7 @@
 .wb-savings { display: flex; align-items: center; justify-content: flex-end; gap: 8px; white-space: nowrap; }
 .wb-savings--positive { color: var(--wb-leaf); }
 .wb-savings--nonpositive { color: var(--wb-up); }
+.wb-annual-cost { color: var(--wb-money); }
 .wb-savings-track { display: flex; justify-content: flex-end; width: 90px; flex: none; }
 .wb-savings-bar { display: block; height: 6px; border-radius: 3px; background: currentColor; }
 .wb-table-actions { display: flex; justify-content: flex-end; padding: 12px 18px; }
