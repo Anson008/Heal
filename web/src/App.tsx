@@ -560,11 +560,6 @@ function App() {
         <nav aria-label="Workbench navigation">
           <button onClick={() => setShowFeedback(true)}>Feedback</button>
           <a href="#cite">Cite HEAL</a>
-          {import.meta.env.VITE_DESKTOP !== "true" && (
-            <a href="/api/docs" target="_blank" rel="noopener noreferrer">
-              API docs
-            </a>
-          )}
         </nav>
       </header>
       <FeedbackModal
