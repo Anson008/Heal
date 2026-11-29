@@ -1,919 +1,1275 @@
-import { useState, useEffect, useLayoutEffect, useRef } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { predict } from "./api";
-import "./App.css";
-import SaplingLoader from "./saplingLoader";
-import Navbar from "./navbar";
 import FeedbackModal from "./FeedbackModal";
 import Tutorial, { type TutorialStep } from "./Tutorial";
-import defaultBeforeImageUrl from "./assets/before.jpeg";
-import defaultAfterImageUrl from "./assets/after.jpeg";
+import { useNavigate } from "./Router";
+import Scorecard from "./GreenspaceScorecard";
+import { METRICS, type Metrics } from "./scorecard";
+import {
+  calculateImpact,
+  calculateBurden,
+  changeDirection,
+  COMMUNITY_POPULATION,
+  formatCost,
+  parseCost,
+  savingsBarPercent,
+  tenYearSavings,
+  totalBurden,
+  totalImpact,
+  unformatCost,
+} from "./impact";
+import beforeUrl from "./assets/before.jpeg";
+import afterUrl from "./assets/after.jpeg";
+import "./App.css";
+import "./Workbench.css";
 
-const HEALTH_OUTCOMES = [
-  "DIABETES",
-  "COPD",
-  "LPA",
-  "STROKE",
-  "MHLTH",
-  "CHD",
-] as const;
+const OUTCOMES = {
+  MHLTH: "Poor mental health",
+  CHD: "Coronary heart disease",
+  STROKE: "Stroke",
+  DIABETES: "Diabetes",
+  COPD: "COPD",
+  LPA: "Physical inactivity",
+} as const;
+type Outcome = keyof typeof OUTCOMES;
+const OUTCOME_DESCRIPTIONS: Record<Outcome, string> = {
+  MHLTH: "≥14 poor mental-health days / month",
+  CHD: "ever diagnosed",
+  STROKE: "ever diagnosed",
+  DIABETES: "ever diagnosed",
+  COPD: "ever diagnosed",
+  LPA: "no leisure-time activity · risk factor",
+};
+type Mode = "compare" | "single";
+type Prediction = {
+  prediction: number;
+  prediction_interval: [number, number] | null;
+  interval_confidence: number;
+  warnings: string[];
+  landscape_metrics: Metrics;
+};
+type Row = { outcome: Outcome; before: Prediction; after?: Prediction };
+type Run = { mode: Mode; rows: Row[]; images: File[]; width: number };
 
-const HEALTH_OUTCOME_LABELS: Record<(typeof HEALTH_OUTCOMES)[number], string> =
+const COSTS: Record<
+  Outcome,
+  { amount: string; year: string; source: string; url: string }
+> = {
+  MHLTH: {
+    amount: "3729",
+    year: "2006",
+    source:
+      "Pirraglia et al. (2011): incremental expenditure for psychological distress",
+    url: "https://www.ajmc.com/view/ajmc_11may_pirraglia_319to328",
+  },
+  CHD: {
+    amount: "4900",
+    year: "2022",
+    source:
+      "AHRQ MEPS Statistical Brief #562: expenditure for treated heart disease",
+    url: "https://meps.ahrq.gov/data_files/publications/st562/stat562.shtml",
+  },
+  STROKE: {
+    amount: "4096",
+    year: "2016",
+    source: "MEPS 2009–2016: incremental annual cost of stroke",
+    url: "https://pubmed.ncbi.nlm.nih.gov/37659191/",
+  },
+  DIABETES: {
+    amount: "12022",
+    year: "2022",
+    source:
+      "American Diabetes Association: medical spending attributable to diabetes",
+    url: "https://diabetes.org/about-us/statistics/cost-diabetes",
+  },
+  COPD: {
+    amount: "1795",
+    year: "2019",
+    source:
+      "Pollack, Mannino et al. (2024): COPD-attributable excess medical cost",
+    url: "https://www.healio.com/news/pulmonology/20240925/costs-attributable-to-copd-in-2029-projected-to-nearly-double-2019-estimated-costs",
+  },
+  LPA: {
+    amount: "1313",
+    year: "2012",
+    source: "Carlson et al. (2015): excess spending for physical inactivity",
+    url: "https://www.cdc.gov/nccdphp/dnpao/docs/carlson-physical-activity-and-healthcare-expenditures-final-508tagged.pdf",
+  },
+};
+
+const INITIAL_COSTS: Record<Outcome, string> = {
+  MHLTH: COSTS.MHLTH.amount,
+  CHD: COSTS.CHD.amount,
+  STROKE: COSTS.STROKE.amount,
+  DIABETES: COSTS.DIABETES.amount,
+  COPD: COSTS.COPD.amount,
+  LPA: COSTS.LPA.amount,
+};
+const dollars = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  maximumFractionDigits: 2,
+});
+const residents = new Intl.NumberFormat("en-US", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+const displayChange = (value: number) =>
+  value !== 0 && Math.abs(value) < 0.005
+    ? value.toPrecision(2)
+    : value.toFixed(2);
+
+const CITATION =
+  "Wang, H., Tassinary, L. G., & Newman, G. D. (2024). Developing the health effect assessment of landscape (HEAL) Tool: Assessing the health effects of community greenspace morphology design on non-communicable diseases. Landscape and Urban Planning, 244, 104990. https://doi.org/10.1016/j.landurbplan.2023.104990";
+const STEPS: TutorialStep[] = [
   {
-    DIABETES: "Diabetes",
-    COPD: "Chronic Obstructive Pulmonary Disease",
-    LPA: "Physical Inactivity",
-    STROKE: "Stroke",
-    MHLTH: "Poor Mental Health",
-    CHD: "Coronary Heart Disease",
-  };
+    selector: '[data-tut="mode"]',
+    title: "Comparison mode",
+    body: "Compare two plans or estimate prevalence for a single plan.",
+  },
+  {
+    selector: '[data-tut="imagery"]',
+    title: "Plans",
+    body: "Upload top-down images of the same site. Sample images are provided for testing.",
+  },
+  {
+    selector: '[data-tut="location"]',
+    title: "Site",
+    body: "Enter the coordinates and dimensions of your site. Width is horizontal and length is vertical.",
+  },
+  {
+    selector: '[data-tut="healthOutcome"]',
+    title: "Health outcomes",
+    body: "Select one or more outcomes. Predictions estimate tract-level prevalence, not individual diagnoses.",
+  },
+  {
+    selector: '[data-tut="submit"]',
+    title: "Run prediction",
+    body: "Run the model to view predictions, warnings, and measured landscape metrics.",
+    dismissOnClick: true,
+  },
+];
 
-function healthOutcomeLabel(code: string): string {
+function isPrediction(value: unknown): value is Prediction {
+  if (typeof value !== "object" || value === null) return false;
+  const body = value as Record<string, unknown>;
+  const metrics = body.landscape_metrics;
   return (
-    HEALTH_OUTCOME_LABELS[code as keyof typeof HEALTH_OUTCOME_LABELS] ?? code
+    typeof body.prediction === "number" &&
+    Number.isFinite(body.prediction) &&
+    typeof body.interval_confidence === "number" &&
+    Number.isFinite(body.interval_confidence) &&
+    (body.prediction_interval === null ||
+      (Array.isArray(body.prediction_interval) &&
+        body.prediction_interval.length === 2 &&
+        body.prediction_interval.every(
+          (v: unknown) => typeof v === "number" && Number.isFinite(v),
+        ))) &&
+    Array.isArray(body.warnings) &&
+    body.warnings.every((v: unknown) => typeof v === "string") &&
+    typeof metrics === "object" &&
+    metrics !== null &&
+    [...METRICS.map((m) => m.key), "CA"].every((key) => {
+      const metric = (metrics as Record<string, unknown>)[key];
+      return typeof metric === "number" && Number.isFinite(metric);
+    })
   );
 }
 
-const NATIONAL_AVERAGES: Record<
-  (typeof HEALTH_OUTCOMES)[number],
-  number | null
-> = {
-  DIABETES: 12,
-  COPD: 6,
-  LPA: 25.3,
-  STROKE: 0.23,
-  MHLTH: 12.5,
-  CHD: 5,
-};
-
-function nationalAverage(code: string): number | null {
-  return NATIONAL_AVERAGES[code as keyof typeof NATIONAL_AVERAGES] ?? null;
+async function urlToFile(url: string, name: string): Promise<File> {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error("Could not load the sample images.");
+  const blob = await response.blob();
+  return new File([blob], name, { type: blob.type });
 }
 
-function ImageField({
+async function resizeImage(
+  file: File,
+  width: number,
+  height: number,
+): Promise<File> {
+  const url = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    await new Promise<void>((resolve, reject) => {
+      image.onload = () => resolve();
+      image.onerror = () =>
+        reject(new Error(`Could not load ${file.name} as an image.`));
+      image.src = url;
+    });
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Canvas is not supported in this browser.");
+    context.imageSmoothingQuality = "high";
+    context.drawImage(image, 0, 0, width, height);
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, "image/png"),
+    );
+    if (!blob) throw new Error(`Could not resize ${file.name}.`);
+    return new File([blob], "site.png", { type: "image/png" });
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function ImageInput({
   id,
   label,
   file,
   onChange,
-  fullWidth,
 }: {
   id: string;
   label: string;
   file: File | null;
   onChange: (file: File | null) => void;
-  fullWidth?: boolean;
 }) {
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-
+  const image = useRef<HTMLImageElement>(null);
   useEffect(() => {
-    if (!file) {
-      setPreviewUrl(null);
-      return;
-    }
-    const url = URL.createObjectURL(file);
-    setPreviewUrl(url);
-    return () => URL.revokeObjectURL(url);
+    if (!file || !image.current) return;
+    const next = URL.createObjectURL(file);
+    image.current.src = next;
+    return () => URL.revokeObjectURL(next);
   }, [file]);
-
   return (
-    <div className={`field${fullWidth ? " full-width" : ""}`}>
-      <label htmlFor={id}>
-        {label} <span className="hint">JPG, JPEG, PNG, WEBP</span>
-      </label>
-      <label htmlFor={id} className="file-drop">
-        <input
-          id={id}
-          type="file"
-          accept="image/*"
-          className="visually-hidden"
-          onChange={(e) => onChange(e.target.files?.[0] ?? null)}
+    <label className="wb-upload" htmlFor={id}>
+      {file ? (
+        <img ref={image} alt="" />
+      ) : (
+        <span className="wb-upload-placeholder" aria-hidden="true">
+          +
+        </span>
+      )}
+      <span>
+        <strong>{label}</strong>
+        <small>{file?.name ?? "Choose an image"}</small>
+      </span>
+      <input
+        id={id}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        onChange={(e) => onChange(e.target.files?.[0] ?? null)}
+      />
+    </label>
+  );
+}
+
+function PlanPreview({
+  file,
+  label,
+  metrics,
+  showMask,
+  widthMeters,
+}: {
+  file: File;
+  label: "Existing" | "Proposed" | "Plan";
+  metrics: Metrics;
+  showMask: boolean;
+  widthMeters?: number;
+}) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    const url = URL.createObjectURL(file);
+    const image = new Image();
+    let active = true;
+    image.onload = () => {
+      if (!active || !canvas.current) return;
+      const context = canvas.current.getContext("2d", {
+        willReadFrequently: true,
+      });
+      if (!context) {
+        setError("Image preview is unavailable in this browser.");
+        return;
+      }
+      const scale = Math.min(1, 560 / Math.max(image.width, image.height));
+      canvas.current.width = Math.max(1, Math.round(image.width * scale));
+      canvas.current.height = Math.max(1, Math.round(image.height * scale));
+      context.imageSmoothingEnabled = false;
+      context.drawImage(
+        image,
+        0,
+        0,
+        canvas.current.width,
+        canvas.current.height,
+      );
+      if (showMask) {
+        const pixels = context.getImageData(
+          0,
+          0,
+          canvas.current.width,
+          canvas.current.height,
+        );
+        for (let i = 0; i < pixels.data.length; i += 4) {
+          const [r, g, b] = [
+            pixels.data[i],
+            pixels.data[i + 1],
+            pixels.data[i + 2],
+          ];
+          if (g - r > 10 && g - b > 10) {
+            pixels.data[i] = 46;
+            pixels.data[i + 1] = 170;
+            pixels.data[i + 2] = 90;
+          } else {
+            const gray = ((r + g + b) / 3) * 0.55 + 70;
+            pixels.data[i] = gray;
+            pixels.data[i + 1] = gray;
+            pixels.data[i + 2] = gray;
+          }
+        }
+        context.putImageData(pixels, 0, 0);
+      }
+      setError(null);
+    };
+    image.onerror = () => {
+      if (active) setError("Could not display the processed image.");
+    };
+    image.src = url;
+    return () => {
+      active = false;
+      URL.revokeObjectURL(url);
+    };
+  }, [file, showMask]);
+  const scaleTarget = widthMeters === undefined ? 0 : widthMeters / 4;
+  const scaleMagnitude =
+    scaleTarget > 0 ? 10 ** Math.floor(Math.log10(scaleTarget)) : 1;
+  const scaleMeters = [1, 2, 5, 10].reduce(
+    (best, value) =>
+      Math.abs(value * scaleMagnitude - scaleTarget) <
+        Math.abs(best - scaleTarget)
+        ? value * scaleMagnitude
+        : best,
+    scaleMagnitude,
+  );
+  return (
+    <div
+      className={`wb-plan${widthMeters !== undefined ? " wb-plan--single" : ""}`}
+    >
+      <div className="wb-plan-title">
+        <span
+          className={`wb-plan-swatch ${label === "Proposed" ? "wb-plan-swatch--proposed" : "wb-plan-swatch--existing"}`}
+          aria-hidden="true"
         />
-        {previewUrl ? (
-          <img
-            src={previewUrl}
-            alt={`${label} preview`}
-            className="image-preview"
-          />
-        ) : (
-          <span className="file-drop-placeholder">Click to select image</span>
+        <strong>{label}</strong>
+        <span className="wb-plan-share">
+          Greenspace {metrics.PLAND.toFixed(1)}%
+        </span>
+      </div>
+      <div className="wb-plan-canvas">
+        <canvas
+          ref={canvas}
+          role="img"
+          aria-label={`${label} processed image${showMask ? ", sampled green cover highlighted" : ""}`}
+        />
+        {widthMeters !== undefined && (
+          <div className="wb-plan-scale">
+            <i style={{ width: `${(scaleMeters / widthMeters) * 100}%` }} />
+            <span>
+              {scaleMeters >= 1000
+                ? `${scaleMeters / 1000} km`
+                : `${scaleMeters} m`}
+            </span>
+          </div>
         )}
-      </label>
-      {file && <p className="file-name">{file.name}</p>}
+      </div>
+      {error && <p role="alert">{error}</p>}
+      <div className="wb-metrics">
+        {METRICS.map(({ key, label: name, unit }) => (
+          <div key={key}>
+            <span>{name}</span>
+            <strong>
+              {metrics[key].toFixed(1)} <small>{unit}</small>
+            </strong>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
 
-const INFO_POPUP_WIDTH = 230;
-
-function InfoTooltip({
-  id,
-  text,
-  openId,
-  onToggle,
-}: {
-  id: string;
-  text: string;
-  openId: string | null;
-  onToggle: (id: string) => void;
-}) {
-  const open = openId === id;
-  const btnRef = useRef<HTMLButtonElement>(null);
-  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
-
-  // The popup is rendered in a portal on document.body so it always floats
-  // above overlays (e.g. the tutorial dimming) regardless of ancestor stacking
-  // contexts. That means we position it manually from the button's rect.
-  useLayoutEffect(() => {
-    if (!open) return;
-
-    const update = () => {
-      const rect = btnRef.current?.getBoundingClientRect();
-      if (!rect) return;
-      const left = Math.max(
-        8,
-        Math.min(
-          rect.right - INFO_POPUP_WIDTH,
-          window.innerWidth - INFO_POPUP_WIDTH - 8,
-        ),
-      );
-      setPos({ top: rect.bottom + 8, left });
-    };
-
-    update();
-    window.addEventListener("resize", update);
-    window.addEventListener("scroll", update, true);
-    return () => {
-      window.removeEventListener("resize", update);
-      window.removeEventListener("scroll", update, true);
-    };
-  }, [open]);
-
-  return (
-    <span className="info-tooltip">
-      <button
-        ref={btnRef}
-        type="button"
-        className="info-tooltip-btn"
-        onClick={() => onToggle(id)}
-        aria-label="More information"
-      >
-        ?
-      </button>
-      {open &&
-        pos &&
-        createPortal(
-          <div
-            className="info-tooltip-popup info-tooltip-popup--floating"
-            style={{ top: pos.top, left: pos.left, width: INFO_POPUP_WIDTH }}
-          >
-            <p>{text}</p>
-            <button
-              type="button"
-              className="info-tooltip-close"
-              onClick={() => onToggle(id)}
-            >
-              Close
-            </button>
-          </div>,
-          document.body,
-        )}
-    </span>
-  );
-}
-
-type PredictionResponse = {
-  prediction: number;
-  interval: [number, number] | null;
-  confidence: number | null;
-  warnings: string[];
-};
-
-// The API qualifies every prediction with an interval and a list of ways the
-// request sits outside what the model was validated on. Reading only the
-// scalar threw all of that away.
-function parsePrediction(result: unknown): PredictionResponse | null {
-  if (typeof result !== "object" || result === null) return null;
-  const body = result as Record<string, unknown>;
-
-  const raw = body.prediction;
-  const prediction = typeof raw === "number" ? raw : parseFloat(String(raw));
-  if (Number.isNaN(prediction)) return null;
-
-  const bounds = body.prediction_interval;
-  const interval =
-    Array.isArray(bounds) &&
-    bounds.length === 2 &&
-    bounds.every((n) => typeof n === "number")
-      ? ([bounds[0], bounds[1]] as [number, number])
-      : null;
-
-  return {
-    prediction,
-    interval,
-    confidence:
-      typeof body.interval_confidence === "number"
-        ? body.interval_confidence
-        : null,
-    warnings: Array.isArray(body.warnings)
-      ? body.warnings.filter((note): note is string => typeof note === "string")
-      : [],
-  };
-}
-
-function halfWidth(interval: [number, number] | null): number | null {
-  return interval ? (interval[1] - interval[0]) / 2 : null;
-}
-
-const TRACT_POPULATION_MIN = 1800;
-const TRACT_POPULATION_MAX = 3000;
-
-const DEFAULT_LATITUDE = 40.719;
-const DEFAULT_LONGITUDE = -73.9908;
-const DEFAULT_LENGTH = 800;
-const DEFAULT_WIDTH = 800;
-
-// Raw (unrounded) projected case count for a percentage-point rate over a population.
-function casesForPopulation(
-  percentagePoints: number,
-  population: number,
-): number {
-  return (Math.abs(percentagePoints) / 100) * population;
-}
-
-function caseRange(percentagePoints: number): { low: number; high: number } {
-  return {
-    low: Math.round(casesForPopulation(percentagePoints, TRACT_POPULATION_MIN)),
-    high: Math.round(
-      casesForPopulation(percentagePoints, TRACT_POPULATION_MAX),
-    ),
-  };
-}
-
-const countFormatter = new Intl.NumberFormat("en-US");
-
-function confidenceLabel(confidence: number | null | undefined): string {
-  return confidence != null ? `${Math.round(confidence * 100)}%` : "95%";
-}
-
-async function loadImage(file: File): Promise<HTMLImageElement> {
-  const dataUrl = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as string);
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
-
-  return new Promise((resolve, reject) => {
-    const image = new Image();
-    image.onload = () => resolve(image);
-    image.onerror = () =>
-      reject(new Error(`Could not load ${file.name} as an image.`));
-    image.src = dataUrl;
-  });
-}
-
-// Resamples the image so every output pixel represents exactly 1m^2
-async function resizeImageToMeters(
-  file: File,
-  widthMeters: number,
-  lengthMeters: number,
-): Promise<File> {
-  const image = await loadImage(file);
-
-  const targetW = Math.max(1, Math.round(widthMeters));
-  const targetH = Math.max(1, Math.round(lengthMeters));
-
-  const canvas = document.createElement("canvas");
-  canvas.width = targetW;
-  canvas.height = targetH;
-
-  const ctx = canvas.getContext("2d");
-  if (!ctx) {
-    throw new Error("Canvas is not supported in this browser.");
-  }
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = "high";
-  ctx.drawImage(image, 0, 0, targetW, targetH);
-
-  const blob = await new Promise<Blob | null>((resolve) =>
-    canvas.toBlob(resolve, "image/png"),
-  );
-  if (!blob) {
-    throw new Error(`Failed to resize ${file.name}.`);
-  }
-
-  const baseName = file.name.replace(/\.[^./\\]+$/, "");
-  return new File([blob], `${baseName}-1px1m.png`, { type: "image/png" });
-}
-
-async function urlToFile(url: string, filename: string): Promise<File> {
-  const response = await fetch(url);
-  const blob = await response.blob();
-  return new File([blob], filename, { type: blob.type });
-}
-
-type PredictionResult = {
-  value: number;
-  mode: "difference" | "single";
-  healthOutcome: string;
-  beforeValue?: number;
-  afterValue?: number;
-  // Single mode: the interval on the prevalence itself. Difference mode: the
-  // half-width of the interval on the before/after change, in points.
-  interval?: [number, number] | null;
-  changeMargin?: number | null;
-  confidence?: number | null;
-};
-
-// First-visit walkthrough. Each step spotlights the form section tagged with the
-// matching data-tut attribute below. Edit the `body` text freely.
-const TUTORIAL_STEPS: TutorialStep[] = [
-  {
-    selector: '[data-tut="mode"]',
-    title: "Comparison Mode",
-    body: "This tool estimates the average prevalence of a selected health outcome within a census tract in relation to greenspace. Choose whether to compare two images or analyze a single image.",
-  },
-  {
-    selector: '[data-tut="imagery"]',
-    title: "Imagery",
-    body: "Upload a top-down image in PNG, JPEG, JPG, or WEBP format. When comparing two images, make sure they show the same area at the same dimensions. The provided sample images are available for testing.",
-  },
-  {
-    selector: '[data-tut="location"]',
-    title: "Location",
-    body: "Enter the latitude and longitude of the area. These coordinates identify the census tract used for the estimate. For the most reliable results, use a location in the United States.",
-  },
-  {
-    selector: '[data-tut="dimensions"]',
-    title: "Area Size",
-    body: "Enter the dimensions of the area in meters. Length measures the vertical distance, and width measures the horizontal distance. Each value must be between 1 and 16,384 meters.",
-  },
-  {
-    selector: '[data-tut="healthOutcome"]',
-    title: "Health Outcome",
-    body: "Select the health outcome to estimate from the greenspace shown in your image. The result is an average prevalence estimate for the selected census tract, not an individual diagnosis.",
-  },
-  {
-    selector: '[data-tut="submit"]',
-    title: "Run the Prediction",
-    body: "Run the prediction to analyze the image or images. The result shows the estimated prevalence; in comparison mode, it also summarizes the estimated change between the before and after images.",
-    dismissOnClick: true,
-  },
-];
-
 function App() {
-  const [healthOutcome, setHealthOutcome] = useState<string>(
-    HEALTH_OUTCOMES[5],
-  );
-  const [mode, setMode] = useState<"compare" | "single">("compare");
-  const [longitude, setLongitude] = useState("");
-  const [latitude, setLatitude] = useState("");
-  const [length, setLength] = useState("");
-  const [width, setWidth] = useState("");
-  const [beforeImage, setBeforeImage] = useState<File | null>(null);
-  const [afterImage, setAfterImage] = useState<File | null>(null);
-  const [singleImage, setSingleImage] = useState<File | null>(null);
-  const [result, setResult] = useState<PredictionResult | null>(null);
+  const navigate = useNavigate();
+  const [mode, setMode] = useState<Mode>("compare");
+  const [selected, setSelected] = useState<Outcome[]>(["CHD"]);
+  const [latitude, setLatitude] = useState("40.7190");
+  const [longitude, setLongitude] = useState("-73.9908");
+  const [length, setLength] = useState("800");
+  const [width, setWidth] = useState("800");
+  const [before, setBefore] = useState<File | null>(null);
+  const [after, setAfter] = useState<File | null>(null);
+  const [single, setSingle] = useState<File | null>(null);
+  const [run, setRun] = useState<Run | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [warnings, setWarnings] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
+  const [showMask, setShowMask] = useState(true);
   const [showFeedback, setShowFeedback] = useState(false);
-  const [openTooltipId, setOpenTooltipId] = useState<string | null>(null);
+  const [copyStatus, setCopyStatus] = useState("");
+  const [costs, setCosts] = useState(INITIAL_COSTS);
+  const [editingCost, setEditingCost] = useState<Outcome | null>(null);
 
   useEffect(() => {
+    let active = true;
     Promise.all([
-      urlToFile(defaultBeforeImageUrl, "before.jpeg"),
-      urlToFile(defaultAfterImageUrl, "after.jpeg"),
+      urlToFile(beforeUrl, "before.jpeg"),
+      urlToFile(afterUrl, "after.jpeg"),
     ])
-      .then(([before, after]) => {
-        setBeforeImage(before);
-        setAfterImage(after);
-        // Single-image mode uses one image; default it to the "after" image.
-        setSingleImage(after);
+      .then(([a, b]) => {
+        if (active) {
+          setBefore((current) => current ?? a);
+          setAfter((current) => current ?? b);
+          setSingle((current) => current ?? b);
+        }
       })
-      .catch(() => {
-        // Defaults are a convenience; leave fields empty if they fail to load.
+      .catch((err: unknown) => {
+        if (active)
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Could not load the sample images.",
+          );
       });
+    return () => {
+      active = false;
+    };
   }, []);
 
-  function toggleTooltip(id: string) {
-    setOpenTooltipId((current) => (current === id ? null : id));
-  }
-
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setRun(null);
     setError(null);
-    setWarnings([]);
-    setResult(null);
-
-    if (mode === "compare") {
-      if (!beforeImage || !afterImage) {
-        setError("Select both a before and after image to continue.");
-        return;
-      }
-    } else if (!singleImage) {
-      setError("Select an image to continue.");
-      return;
-    }
-
-    const allLocationFieldsEmpty =
-      !latitude.trim() && !longitude.trim() && !length.trim() && !width.trim();
-
-    const parsedLatitude = allLocationFieldsEmpty
-      ? DEFAULT_LATITUDE
-      : parseFloat(latitude);
-    const parsedLongitude = allLocationFieldsEmpty
-      ? DEFAULT_LONGITUDE
-      : parseFloat(longitude);
-
-    if (Number.isNaN(parsedLatitude)) {
-      setError("Enter a valid latitude.");
-      return;
-    }
-    if (parsedLatitude < -90 || parsedLatitude > 90) {
-      setError("Latitude must be between -90 and 90.");
-      return;
-    }
-
-    if (Number.isNaN(parsedLongitude)) {
-      setError("Enter a valid longitude.");
-      return;
-    }
-    if (parsedLongitude < -180 || parsedLongitude > 180) {
-      setError("Longitude must be between -180 and 180.");
-      return;
-    }
-
-    const parsedLength = allLocationFieldsEmpty
-      ? DEFAULT_LENGTH
-      : parseFloat(length);
-    const parsedWidth = allLocationFieldsEmpty
-      ? DEFAULT_WIDTH
-      : parseFloat(width);
-
-    if (Number.isNaN(parsedLength) || parsedLength <= 0) {
-      setError("Enter a valid length (in meters).");
-      return;
-    }
-    if (parsedLength > 16384) {
-      setError("Length must be less than 16384 meters.");
-      return;
-    }
-    if (Number.isNaN(parsedWidth) || parsedWidth <= 0) {
-      setError("Enter a valid width (in meters).");
-      return;
-    }
-    if (parsedWidth > 16384) {
-      setError("Width must be less than 16384 meters.");
-      return;
-    }
-
-    async function runPrediction(
-      image: File,
-      label: string,
-    ): Promise<PredictionResponse> {
-      const resized = await resizeImageToMeters(
-        image,
-        parsedWidth,
-        parsedLength,
+    const lat = Number(latitude),
+      lon = Number(longitude),
+      l = Number(length),
+      w = Number(width);
+    if (!latitude.trim() || !Number.isFinite(lat) || lat < -90 || lat > 90)
+      return setError("Enter a latitude between -90 and 90.");
+    if (!longitude.trim() || !Number.isFinite(lon) || lon < -180 || lon > 180)
+      return setError("Enter a longitude between -180 and 180.");
+    if (
+      !Number.isFinite(l) ||
+      !Number.isFinite(w) ||
+      l < 1 ||
+      w < 1 ||
+      l > 16384 ||
+      w > 16384
+    )
+      return setError(
+        "Length and width must each be between 1 and 16,384 meters.",
       );
-      const data = await predict({
-        healthOutcome,
-        longitude: parsedLongitude,
-        latitude: parsedLatitude,
-        image: resized,
-      });
-      const parsed = parsePrediction(data);
-      if (parsed === null) {
-        throw new Error(`${label} did not return a numeric prediction.`);
-      }
-      return parsed;
-    }
-
+    const h = Math.round(l),
+      x = Math.round(w);
+    if (h * x > 64_000_000)
+      return setError("The resized image must not exceed 64 million pixels.");
+    if (!selected.length)
+      return setError("Select at least one health outcome.");
+    const input = mode === "compare" ? [before, after] : [single];
+    if (input.some((image) => !image))
+      return setError("Select all required images.");
     setLoading(true);
-
     try {
-      if (mode === "compare" && beforeImage && afterImage) {
-        const [before, after] = await Promise.all([
-          runPrediction(beforeImage, "Before image"),
-          runPrediction(afterImage, "After image"),
-        ]);
-
-        // The two predictions carry independent errors of the same size, so the
-        // error on their difference is the larger sqrt(2) times one of them.
-        const beforeMargin = halfWidth(before.interval);
-        const afterMargin = halfWidth(after.interval);
-
-        setWarnings([...new Set([...before.warnings, ...after.warnings])]);
-        setResult({
-          value:
-            ((before.prediction - after.prediction) / before.prediction) * 100,
-          mode: "difference",
-          healthOutcome,
-          beforeValue: before.prediction,
-          afterValue: after.prediction,
-          changeMargin:
-            beforeMargin != null && afterMargin != null
-              ? Math.hypot(beforeMargin, afterMargin)
-              : null,
-          confidence: before.confidence,
-        });
-      } else if (singleImage) {
-        const single = await runPrediction(singleImage, "Image");
-
-        setWarnings(single.warnings);
-        setResult({
-          value: single.prediction,
-          mode: "single",
-          healthOutcome,
-          interval: single.interval,
-          confidence: single.confidence,
-        });
+      const images: File[] = [];
+      for (const image of input) {
+        if (!image) throw new Error("Select all required images.");
+        images.push(await resizeImage(image, x, h));
       }
+      const rows: Row[] = [];
+      for (const outcome of selected) {
+        const predictions: Prediction[] = [];
+        for (const image of images) {
+          const response: unknown = await predict({
+            healthOutcome: outcome,
+            longitude: lon,
+            latitude: lat,
+            image,
+          });
+          if (!isPrediction(response))
+            throw new Error(
+              `The API returned an invalid response for ${OUTCOMES[outcome]}.`,
+            );
+          predictions.push(response);
+        }
+        rows.push({ outcome, before: predictions[0], after: predictions[1] });
+      }
+      setRun({ mode, rows, images, width: x });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unknown error");
+      setError(err instanceof Error ? err.message : "Prediction failed.");
     } finally {
       setLoading(false);
     }
   }
 
+  const warnings = run
+    ? [
+      ...new Set(
+        run.rows.flatMap((row) => [
+          ...row.before.warnings,
+          ...(row.after?.warnings ?? []),
+        ]),
+      ),
+    ]
+    : [];
+  const impactRows =
+    run?.mode === "compare"
+      ? run.rows.map((row) => {
+        if (!row.after)
+          throw new Error("Comparison is missing a proposed prediction.");
+        return calculateImpact(
+          row.before.prediction,
+          row.after.prediction,
+          parseCost(costs[row.outcome]),
+        );
+      })
+      : [];
+  const impactTotal = totalImpact(impactRows);
+  const burdenRows =
+    run?.mode === "single"
+      ? run.rows.map((row) =>
+        calculateBurden(row.before.prediction, parseCost(costs[row.outcome])),
+      )
+      : [];
+  const burdenTotal = totalBurden(burdenRows);
+  const leadingSavings = impactRows.reduce<{
+    index: number;
+    savings: number;
+  } | null>(
+    (best, row, index) =>
+      row.savings !== null &&
+        row.savings > 0 &&
+        (best === null || row.savings > best.savings)
+        ? { index, savings: row.savings }
+        : best,
+    null,
+  );
+  const maxSavings = impactRows.reduce(
+    (max, row) =>
+      row.savings === null ? max : Math.max(max, Math.abs(row.savings)),
+    0,
+  );
+  const maxAnnualCost = burdenRows.reduce(
+    (max, row) =>
+      row.annualCost === null ? max : Math.max(max, Math.abs(row.annualCost)),
+    0,
+  );
+  const tenYearTotal = tenYearSavings(impactTotal.savings);
+  const area = (Number(length) * Number(width)) / 10000;
+  const costInput = (outcome: Outcome) => (
+    <input
+      className="wb-cost-input"
+      type="text"
+      inputMode="decimal"
+      value={
+        editingCost === outcome
+          ? unformatCost(costs[outcome])
+          : formatCost(costs[outcome])
+      }
+      aria-label={`Annual cost per person, ${OUTCOMES[outcome]}`}
+      aria-invalid={parseCost(costs[outcome]) === null}
+      onFocus={() => setEditingCost(outcome)}
+      onBlur={() => setEditingCost(null)}
+      onChange={(event) => {
+        const value = event.target.value;
+        setCosts((current) => ({ ...current, [outcome]: value }));
+      }}
+    />
+  );
   return (
-    <>
-      <Navbar onFeedback={() => setShowFeedback(true)} />
-
+    <div className="workbench">
+      <header className="wb-header">
+        <button className="wb-brand" onClick={() => navigate("/")}>
+          <b>HEAL</b>
+          <span>Health Effect Assessment of Landscape</span>
+        </button>
+        <nav aria-label="Workbench navigation">
+          <button onClick={() => setShowFeedback(true)}>Feedback</button>
+          <a href="#cite">Cite HEAL</a>
+        </nav>
+      </header>
       <FeedbackModal
         open={showFeedback}
         onClose={() => setShowFeedback(false)}
       />
-
-      <Tutorial steps={TUTORIAL_STEPS} />
-
-      <div className="page">
-        <div className="panel">
-          <p className="eyebrow">HEAL</p>
-          <h1 className="title">Run a prediction</h1>
-          <p className="subtitle">
-            Provide a location, size, and an image to predict what health impact
-            an area can have on the community per year.
-          </p>
-
-          <div className="card">
-            <form onSubmit={handleSubmit}>
-              <div className="field" data-tut="mode">
-                <label htmlFor="mode">Comparison Mode</label>
-                <select
-                  id="mode"
-                  value={mode}
-                  onChange={(e) =>
-                    setMode(e.target.value as "compare" | "single")
-                  }
+      <Tutorial steps={STEPS} />
+      <div className="wb-shell">
+        <div className="wb-tool">
+          <div className="wb-column-label">Tool · inputs</div>
+          <form
+            className="wb-card"
+            onSubmit={submit}
+            onChange={() => {
+              setRun(null);
+              setError(null);
+            }}
+          >
+            <fieldset disabled={loading}>
+              <section className="wb-step" data-tut="mode">
+                <div className="wb-step-title">
+                  <span>1</span>
+                  <h2>Plans</h2>
+                  <small>JPG · PNG · WEBP</small>
+                </div>
+                <div
+                  className="wb-segment"
+                  role="group"
+                  aria-label="Comparison mode"
                 >
-                  <option value="compare">Compare Two Images</option>
-                  <option value="single">Raw Percentage for One Image</option>
-                </select>
-                <InfoTooltip
-                  id="imagery"
-                  text="Compare two images to estimate the change between a before and after image. Calculate the raw percentage to estimate the selected health outcome for a single image; the U.S. average is shown as a reference in the results."
-                  openId={openTooltipId}
-                  onToggle={toggleTooltip}
-                />
-              </div>
-
-              <div className="field field-row" data-tut="imagery">
-                {mode === "compare" ? (
-                  <>
-                    <ImageField
-                      id="beforeImage"
-                      label="Before Image"
-                      file={beforeImage}
-                      onChange={setBeforeImage}
-                    />
-                    <ImageField
-                      id="afterImage"
-                      label="After Image"
-                      file={afterImage}
-                      onChange={setAfterImage}
-                    />
-                  </>
-                ) : (
-                  <ImageField
-                    id="singleImage"
-                    label="Image"
-                    file={singleImage}
-                    onChange={setSingleImage}
-                    fullWidth
-                  />
-                )}
-              </div>
-
-              <div className="field field-row" data-tut="location">
-                <div>
-                  <label htmlFor="latitude">Latitude</label>
-                  <input
-                    id="latitude"
-                    type="number"
-                    step="any"
-                    value={latitude}
-                    onChange={(e) => setLatitude(e.target.value)}
-                    placeholder="40.7190"
-                  />
+                  <button
+                    type="button"
+                    aria-pressed={mode === "compare"}
+                    onClick={() => {
+                      setMode("compare");
+                      setRun(null);
+                    }}
+                  >
+                    Compare two plans
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={mode === "single"}
+                    onClick={() => {
+                      setMode("single");
+                      setRun(null);
+                    }}
+                  >
+                    Single plan
+                  </button>
                 </div>
-                <div>
-                  <label htmlFor="longitude">Longitude</label>
-                  <input
-                    id="longitude"
-                    type="number"
-                    step="any"
-                    value={longitude}
-                    onChange={(e) => setLongitude(e.target.value)}
-                    placeholder="-73.9908"
-                  />
-                </div>
-                <InfoTooltip
-                  id="location"
-                  text="Enter the coordinates of the area you want to analyze. The coordinates identify the census tract used for the estimate."
-                  openId={openTooltipId}
-                  onToggle={toggleTooltip}
-                />
-              </div>
-
-              <div className="field field-row" data-tut="dimensions">
-                <div>
-                  <label htmlFor="length">Length in Meters</label>
-                  <input
-                    id="length"
-                    type="number"
-                    min="1"
-                    max="16384"
-                    step="any"
-                    value={length}
-                    onChange={(e) => setLength(e.target.value)}
-                    placeholder="800"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="width">Width in Meters</label>
-                  <input
-                    id="width"
-                    type="number"
-                    min="1"
-                    max="16384"
-                    step="any"
-                    value={width}
-                    onChange={(e) => setWidth(e.target.value)}
-                    placeholder="800"
-                  />
-                </div>
-                <InfoTooltip
-                  id="dimensions"
-                  text="Enter the area dimensions in meters. Length is the vertical measurement and width is the horizontal measurement. Each value must be between 1 and 16,384 meters."
-                  openId={openTooltipId}
-                  onToggle={toggleTooltip}
-                />
-              </div>
-
-              <div className="field" data-tut="healthOutcome">
-                <label htmlFor="healthOutcome">Health Outcome</label>
-                <select
-                  id="healthOutcome"
-                  value={healthOutcome}
-                  onChange={(e) => setHealthOutcome(e.target.value)}
+                <div
+                  className={`wb-uploads${mode === "single" ? " wb-uploads--single" : ""}`}
+                  data-tut="imagery"
                 >
-                  {HEALTH_OUTCOMES.map((outcome) => (
-                    <option key={outcome} value={outcome}>
-                      {HEALTH_OUTCOME_LABELS[outcome]}
-                    </option>
-                  ))}
-                </select>
-                <InfoTooltip
-                  id="healthOutcome"
-                  text="Select the health outcome to estimate from the greenspace shown in your image. The result is an average prevalence estimate for the selected census tract, not an individual diagnosis."
-                  openId={openTooltipId}
-                  onToggle={toggleTooltip}
-                />
-              </div>
-
-              <button
-                type="submit"
-                className="submit"
-                disabled={loading}
-                data-tut="submit"
-              >
-                {loading ? (
-                  "Running prediction…"
-                ) : (
-                  <>
-                    Run Prediction
-                    <svg
-                      className="submit-arrow"
-                      width="16"
-                      height="16"
-                      viewBox="0 0 16 16"
-                      fill="none"
-                      aria-hidden="true"
-                    >
-                      <path
-                        d="M2 8h11M9 4l4 4-4 4"
-                        stroke="currentColor"
-                        strokeWidth="1.75"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                  </>
-                )}
-              </button>
-
-              {loading && (
-                <>
-                  <SaplingLoader />
-                  <p className="loading-hint">This could take a few minutes.</p>
-                </>
-              )}
-            </form>
-
-            {error && <div className="status error">{error}</div>}
-
-            {warnings.length > 0 && (
-              <div className="status warning">
-                <p className="status-heading">
-                  This request sits outside what the model was validated on:
-                </p>
-                <ul>
-                  {warnings.map((note) => (
-                    <li key={note}>{note}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            {result != null && (
-              <div
-                className={`result ${
-                  result.mode === "difference" && result.value < 0
-                    ? "result-negative"
-                    : ""
-                }`}
-              >
-                <p className="result-label">Result</p>
-                <div className="prediction-value">
-                  <span className="prediction-text">
-                    {Math.abs(result.value).toFixed(2)}%
-                    {result.mode === "difference" && (
-                      <> {result.value >= 0 ? "reduction" : "increase"}</>
-                    )}
-                  </span>
-                </div>
-                {(() => {
-                  const outcomeLabel = healthOutcomeLabel(result.healthOutcome);
-                  const avg = nationalAverage(result.healthOutcome);
-                  const population = `${countFormatter.format(
-                    TRACT_POPULATION_MIN,
-                  )}–${countFormatter.format(TRACT_POPULATION_MAX)}`;
-
-                  if (
-                    result.mode === "difference" &&
-                    result.beforeValue != null &&
-                    result.afterValue != null
-                  ) {
-                    const pp = result.beforeValue - result.afterValue;
-                    const improved = result.value >= 0;
-                    const cases = caseRange(pp);
-                    const margin = result.changeMargin;
-                    const confidence = confidenceLabel(result.confidence);
-                    // A change the interval brackets with zero is smaller than
-                    // the model's own error on held-out tracts.
-                    const indistinguishable =
-                      margin != null && Math.abs(pp) < margin;
-
-                    return (
-                      <>
-                        <p className="prediction-caption">
-                          relative {improved ? "reduction" : "increase"} in{" "}
-                          {outcomeLabel} prevalence
-                        </p>
-
-                        <dl className="result-metrics">
-                          <div>
-                            <dt>Prevalence</dt>
-                            <dd>
-                              {result.beforeValue.toFixed(2)}% &rarr;{" "}
-                              {result.afterValue.toFixed(2)}%
-                            </dd>
-                          </div>
-                          <div>
-                            <dt>Absolute change</dt>
-                            <dd>
-                              {improved ? "−" : "+"}
-                              {Math.abs(pp).toFixed(2)} percentage points
-                            </dd>
-                          </div>
-                          {margin != null && (
-                            <div>
-                              <dt>{confidence} interval</dt>
-                              <dd>
-                                {(pp - margin).toFixed(2)} to{" "}
-                                {(pp + margin).toFixed(2)} points
-                              </dd>
-                            </div>
-                          )}
-                          <div>
-                            <dt>U.S. average</dt>
-                            <dd>{avg != null ? `${avg.toFixed(2)}%` : "—"}</dd>
-                          </div>
-                        </dl>
-
-                        <div className="result-impact">
-                          <p className="result-impact-label">
-                            Projected impact &mdash; community of {population}
-                          </p>
-                          <ul>
-                            <li>
-                              &asymp; {countFormatter.format(cases.low)}&ndash;
-                              {countFormatter.format(cases.high)}{" "}
-                              {improved ? "fewer" : "additional"} {outcomeLabel}{" "}
-                              cases per year
-                            </li>
-                          </ul>
-                        </div>
-
-                        <div className="result-footnotes">
-                          {indistinguishable && (
-                            <p>
-                              The interval spans zero: the difference between
-                              these two images is smaller than the model’s own
-                              error on held-out tracts, so its direction is not
-                              established.
-                            </p>
-                          )}
-                          <p>
-                            This is a statistical estimate from a predictive
-                            model, not a clinical diagnosis or guaranteed
-                            outcome. The model is fitted to how greenspace and
-                            health vary together across census tracts, which is
-                            not the same as what changing the greenspace on one
-                            site would do.
-                          </p>
-                        </div>
-                      </>
-                    );
-                  }
-
-                  const cases = caseRange(result.value);
-                  return (
+                  {mode === "compare" ? (
                     <>
-                      <p className="prediction-caption">
-                        estimated {outcomeLabel} prevalence
-                      </p>
-
-                      <dl className="result-metrics">
-                        {result.interval && (
-                          <div>
-                            <dt>
-                              {confidenceLabel(result.confidence)} interval
-                            </dt>
-                            <dd>
-                              {result.interval[0].toFixed(2)}% &ndash;{" "}
-                              {result.interval[1].toFixed(2)}%
-                            </dd>
-                          </div>
-                        )}
-                        <div>
-                          <dt>U.S. average</dt>
-                          <dd>{avg != null ? `${avg.toFixed(2)}%` : "—"}</dd>
-                        </div>
-                      </dl>
-
-                      <div className="result-impact">
-                        <p className="result-impact-label">
-                          Projected for a community of {population}
-                        </p>
-                        <ul>
-                          <li>
-                            &asymp; {countFormatter.format(cases.low)}&ndash;
-                            {countFormatter.format(cases.high)} {outcomeLabel}{" "}
-                            cases per year
-                          </li>
-                        </ul>
-                      </div>
-
-                      <div className="result-footnotes">
-                        <p>
-                          This is a statistical estimate from a predictive
-                          model, not a clinical diagnosis or guaranteed outcome.
-                          The interval is the model’s error on held-out tracts,
-                          measured in the configuration this API runs in.
-                        </p>
-                      </div>
+                      <ImageInput
+                        id="before"
+                        label="Existing"
+                        file={before}
+                        onChange={setBefore}
+                      />
+                      <ImageInput
+                        id="after"
+                        label="Proposed"
+                        file={after}
+                        onChange={setAfter}
+                      />
                     </>
-                  );
-                })()}
+                  ) : (
+                    <ImageInput
+                      id="single"
+                      label="Plan"
+                      file={single}
+                      onChange={setSingle}
+                    />
+                  )}
+                </div>
+              </section>
+              <section className="wb-step" data-tut="location">
+                <div className="wb-step-title">
+                  <span>2</span>
+                  <h2>Site</h2>
+                  <small>
+                    {Number.isFinite(area) && area > 0
+                      ? `${area.toFixed(1)} ha`
+                      : "—"}
+                  </small>
+                </div>
+                <div className="wb-fields">
+                  <label>
+                    Latitude
+                    <input
+                      type="number"
+                      step="any"
+                      value={latitude}
+                      onChange={(e) => setLatitude(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    Longitude
+                    <input
+                      type="number"
+                      step="any"
+                      value={longitude}
+                      onChange={(e) => setLongitude(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    Length (m)
+                    <input
+                      type="number"
+                      min="1"
+                      max="16384"
+                      step="any"
+                      value={length}
+                      onChange={(e) => setLength(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    Width (m)
+                    <input
+                      type="number"
+                      min="1"
+                      max="16384"
+                      step="any"
+                      value={width}
+                      onChange={(e) => setWidth(e.target.value)}
+                    />
+                  </label>
+                </div>
+                <p className="wb-help">
+                  Length is vertical; width is horizontal. Images are resized to
+                  one pixel per meter.
+                </p>
+              </section>
+              <section className="wb-step" data-tut="healthOutcome">
+                <div className="wb-step-title">
+                  <span>3</span>
+                  <h2>Health outcomes</h2>
+                  <small>{selected.length} selected</small>
+                </div>
+                <div className="wb-checks">
+                  {(Object.keys(OUTCOMES) as Outcome[]).map((outcome) => (
+                    <label key={outcome}>
+                      <input
+                        type="checkbox"
+                        checked={selected.includes(outcome)}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setSelected((current) =>
+                            checked
+                              ? [...current, outcome]
+                              : current.filter((item) => item !== outcome),
+                          );
+                        }}
+                      />
+                      {OUTCOMES[outcome]}
+                    </label>
+                  ))}
+                </div>
+              </section>
+              <div className="wb-form-foot">
+                <button className="wb-primary" type="submit" data-tut="submit">
+                  {loading ? "Running prediction…" : "Run prediction →"}
+                </button>
+                <small>
+                  Random forest + spatial Gaussian process (Wang et al., 2024)
+                </small>
               </div>
+            </fieldset>
+          </form>
+          {error && (
+            <div className="wb-alert wb-error" role="alert">
+              {error}
+            </div>
+          )}
+          {loading && (
+            <div className="wb-alert" role="status">
+              Analyzing plans and health outcomes. This may take a few minutes.
+            </div>
+          )}
+          <section className="wb-card">
+            <div className="wb-card-heading">
+              <div>
+                <h2>Greenspace extraction</h2>
+                <p>Measured from the processed image used by the model</p>
+              </div>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={showMask}
+                  onChange={(e) => setShowMask(e.target.checked)}
+                />{" "}
+                Show green cover
+              </label>
+            </div>
+            {run ? (
+              <>
+                <p className="wb-help wb-preview-note">
+                  The overlay is a sampled preview. Metrics are computed from
+                  the full-resolution image using the model's green-pixel rule.
+                </p>
+                <div className="wb-plans">
+                  <PlanPreview
+                    file={run.images[0]}
+                    label={run.mode === "compare" ? "Existing" : "Plan"}
+                    metrics={run.rows[0].before.landscape_metrics}
+                    showMask={showMask}
+                    widthMeters={run.mode === "single" ? run.width : undefined}
+                  />
+                  {run.mode === "compare" && run.rows[0].after && (
+                    <PlanPreview
+                      file={run.images[1]}
+                      label="Proposed"
+                      metrics={run.rows[0].after.landscape_metrics}
+                      showMask={showMask}
+                    />
+                  )}
+                </div>
+              </>
+            ) : (
+              <p className="wb-empty">
+                Run a prediction to see the processed plans and landscape
+                metrics.
+              </p>
             )}
-          </div>
+          </section>
         </div>
+        <main className="wb-output">
+          <div className="wb-column-label">Model output</div>
+          {warnings.length > 0 && (
+            <div className="wb-alert" role="status">
+              <strong>Model limitations</strong>
+              <ul>
+                {warnings.map((warning) => (
+                  <li key={warning}>{warning}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <section className="wb-card">
+            <div className="wb-card-heading">
+              <div>
+                <h1>
+                  {mode === "single"
+                    ? "Predicted health burden"
+                    : "Health impact and annual savings"}
+                </h1>
+                <p>
+                  {run?.mode === "compare"
+                    ? `Proposed vs existing · per year · illustrative community of ${COMMUNITY_POPULATION.toLocaleString()} residents`
+                    : run?.mode === "single"
+                      ? `Single plan · per year · illustrative community of ${COMMUNITY_POPULATION.toLocaleString()} residents`
+                      : "Model estimates for the selected outcomes"}
+                </p>
+              </div>
+            </div>
+            {run ? (
+              <>
+                {run.mode === "compare" && (
+                  <>
+                    <div className="wb-impact-headlines">
+                      <div className="wb-impact-money">
+                        <span>HEALTHCARE COSTS AVOIDED PER YEAR</span>
+                        <strong>
+                          {impactTotal.savings === null
+                            ? "Unavailable"
+                            : dollars.format(impactTotal.savings)}
+                        </strong>
+                        <small>
+                          {tenYearTotal === null
+                            ? "Unavailable"
+                            : dollars.format(tenYearTotal)}{" "}
+                          over 10 years, undiscounted (assuming constant,
+                          unrounded annual savings)
+                        </small>
+                      </div>
+                      <div>
+                        <span>FEWER CASES IN THE COMMUNITY</span>
+                        <strong>
+                          {residents.format(impactTotal.fewerResidents)}
+                        </strong>
+                        <small>residents living with a counted condition</small>
+                      </div>
+                    </div>
+                    <p className="wb-impact-story">
+                      If the proposed plan is built, the model comparison
+                      estimates{" "}
+                      <strong>
+                        {residents.format(Math.abs(impactTotal.fewerResidents))}{" "}
+                        {impactTotal.fewerResidents < 0 ? "more" : "fewer"}{" "}
+                        counted cases
+                      </strong>{" "}
+                      in an illustrative community of{" "}
+                      <strong>
+                        {COMMUNITY_POPULATION.toLocaleString()} residents
+                      </strong>
+                      . At the entered annual costs, this corresponds to{" "}
+                      {impactTotal.savings === null ? (
+                        "an unavailable cost estimate until all costs are valid"
+                      ) : (
+                        <strong>
+                          {dollars.format(Math.abs(impactTotal.savings))}{" "}
+                          {impactTotal.savings < 0 ? "more" : "less"} in
+                          healthcare spending per year
+                        </strong>
+                      )}
+                      {impactTotal.savings !== null &&
+                        impactTotal.savings > 0 &&
+                        leadingSavings !== null && (
+                          <>
+                            , with the largest individual savings from{" "}
+                            {OUTCOMES[
+                              run.rows[leadingSavings.index].outcome
+                            ].toLowerCase()}{" "}
+                            ({dollars.format(leadingSavings.savings)})
+                          </>
+                        )}
+                      . These are differences in prevalence summed across
+                      outcomes, not unique people or proven effects of the plan.
+                    </p>
+                  </>
+                )}
+                {run.mode === "single" && (
+                  <>
+                    <div className="wb-impact-headlines">
+                      <div className="wb-impact-money">
+                        <span>ANNUAL HEALTHCARE COST OF THESE CONDITIONS</span>
+                        <strong>
+                          {burdenTotal.annualCost === null
+                            ? "Unavailable"
+                            : dollars.format(burdenTotal.annualCost)}
+                        </strong>
+                        <small>Add a proposed plan to see savings</small>
+                      </div>
+                      <div>
+                        <span>RESIDENTS AFFECTED</span>
+                        <strong>
+                          {residents.format(burdenTotal.affectedResidents)}
+                        </strong>
+                        <small>sum across counted conditions</small>
+                      </div>
+                    </div>
+                    <p className="wb-impact-story">
+                      For a single plan, HEAL reports estimated prevalence for
+                      each selected outcome. Switch to{" "}
+                      <strong>Compare two plans</strong> to estimate differences
+                      associated with a design change.
+                    </p>
+                  </>
+                )}
+                <div className="wb-table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Outcome</th>
+                        <th>
+                          {run.mode === "compare"
+                            ? "Existing"
+                            : "Predicted prevalence"}
+                        </th>
+                        {run.mode === "compare" && (
+                          <>
+                            <th>Proposed</th>
+                            <th>Change (points)</th>
+                            <th>Fewer residents/YR</th>
+                            <th>Cost per person/YR</th>
+                            <th>Savings/YR</th>
+                          </>
+                        )}
+                        {run.mode === "single" && (
+                          <>
+                            <th aria-hidden="true"></th>
+                            <th aria-hidden="true"></th>
+                            <th>Residents affected</th>
+                            <th>Cost per person/YR</th>
+                            <th>Annual cost</th>
+                          </>
+                        )}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {run.rows.map(
+                        ({ outcome, before: first, after: second }, index) => (
+                          <tr key={outcome}>
+                            <th scope="row">
+                              {OUTCOMES[outcome]}
+                              <small className="wb-outcome-description">
+                                {OUTCOME_DESCRIPTIONS[outcome]}
+                              </small>
+                            </th>
+                            <td>{first.prediction.toFixed(2)}%</td>
+                            {run.mode === "compare" &&
+                              second &&
+                              (() => {
+                                const impact = impactRows[index];
+                                const direction = changeDirection(
+                                  impact.change,
+                                );
+                                return (
+                                  <>
+                                    <td>{second.prediction.toFixed(2)}%</td>
+                                    <td
+                                      className={`wb-change wb-change--${direction}`}
+                                    >
+                                      {direction !== "flat" && (
+                                        <span aria-hidden="true">
+                                          {direction === "down" ? "▼ " : "▲ "}
+                                        </span>
+                                      )}
+                                      {displayChange(impact.change)}
+                                    </td>
+                                    <td>
+                                      {residents.format(impact.fewerResidents)}
+                                    </td>
+                                    <td>{costInput(outcome)}</td>
+                                    <td>
+                                      {impact.savings === null ? (
+                                        "Unavailable"
+                                      ) : (
+                                        <div
+                                          className={`wb-savings ${impact.savings > 0 ? "wb-savings--positive" : "wb-savings--nonpositive"}`}
+                                        >
+                                          <span
+                                            className="wb-savings-track"
+                                            aria-hidden="true"
+                                          >
+                                            <span
+                                              className="wb-savings-bar"
+                                              style={{
+                                                width: `${savingsBarPercent(impact.savings, maxSavings)}%`,
+                                              }}
+                                            />
+                                          </span>
+                                          <span>
+                                            {dollars.format(impact.savings)}
+                                          </span>
+                                        </div>
+                                      )}
+                                    </td>
+                                  </>
+                                );
+                              })()}
+                            {run.mode === "single" && (
+                              <>
+                                <td aria-hidden="true"></td>
+                                <td aria-hidden="true"></td>
+                                <td>
+                                  {residents.format(
+                                    burdenRows[index].affectedResidents,
+                                  )}
+                                </td>
+                                <td>{costInput(outcome)}</td>
+                                <td>
+                                  {burdenRows[index].annualCost === null ? (
+                                    "Unavailable"
+                                  ) : (
+                                    <div className="wb-savings wb-annual-cost">
+                                      <span
+                                        className="wb-savings-track"
+                                        aria-hidden="true"
+                                      >
+                                        <span
+                                          className="wb-savings-bar"
+                                          style={{
+                                            width: `${savingsBarPercent(burdenRows[index].annualCost, maxAnnualCost)}%`,
+                                          }}
+                                        />
+                                      </span>
+                                      <span>
+                                        {dollars.format(
+                                          burdenRows[index].annualCost,
+                                        )}
+                                      </span>
+                                    </div>
+                                  )}
+                                </td>
+                              </>
+                            )}
+                          </tr>
+                        ),
+                      )}
+                    </tbody>
+                    <tfoot>
+                      <tr>
+                        <th scope="row">Total</th>
+                        <td></td>
+                        <td></td>
+                        <td></td>
+                        <td>
+                          {residents.format(
+                            run.mode === "compare"
+                              ? impactTotal.fewerResidents
+                              : burdenTotal.affectedResidents,
+                          )}
+                        </td>
+                        <td></td>
+                        <td>
+                          {run.mode === "compare" ? (
+                            impactTotal.savings === null ? (
+                              "Unavailable"
+                            ) : (
+                              <span
+                                className={
+                                  impactTotal.savings > 0
+                                    ? "wb-savings--positive"
+                                    : "wb-savings--nonpositive"
+                                }
+                              >
+                                {dollars.format(impactTotal.savings)}
+                              </span>
+                            )
+                          ) : burdenTotal.annualCost === null ? (
+                            "Unavailable"
+                          ) : (
+                            dollars.format(burdenTotal.annualCost)
+                          )}
+                        </td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+                {
+                  <>
+                    <div className="wb-table-actions">
+                      <button
+                        type="button"
+                        onClick={() => setCosts(INITIAL_COSTS)}
+                      >
+                        Reset costs to defaults
+                      </button>
+                    </div>
+                    <p className="wb-savings-note">
+                      {run.mode === "compare"
+                        ? "Bars show each amount's magnitude relative to the largest savings or cost increase."
+                        : "Bars show annual cost relative to the largest annual cost."}
+                    </p>
+                    {(run.mode === "compare"
+                      ? impactTotal.savings === null
+                      : burdenTotal.annualCost === null) && (
+                        <p className="wb-impact-error" role="alert">
+                          Enter a non-negative cost for each outcome that produces
+                          a finite{" "}
+                          {run.mode === "compare" ? "savings" : "annual cost"}{" "}
+                          estimate.
+                        </p>
+                      )}
+                    {run.mode === "compare" ? (
+                      <p className="wb-disclaimer">
+                        Fewer residents = (existing prevalence − proposed
+                        prevalence) × {COMMUNITY_POPULATION.toLocaleString()} /
+                        100. Savings multiply that difference by the entered
+                        annual cost per person. Negative figures indicate more
+                        cases or higher costs. These are illustrative estimates
+                        of differences in prevalence, not new cases per year or
+                        proven savings. Totals sum outcomes, not unique people;
+                        conditions can overlap and physical inactivity is a risk
+                        factor, so costs may be double-counted. Default costs
+                        come from different years and use different cost
+                        measures; they are not inflation-adjusted.
+                      </p>
+                    ) : (
+                      <p className="wb-disclaimer">
+                        Residents affected = predicted prevalence ×{" "}
+                        {COMMUNITY_POPULATION.toLocaleString()} / 100. Annual
+                        cost multiplies that estimate by the entered annual cost
+                        per person. Totals sum outcomes, not unique people;
+                        conditions can overlap and physical inactivity is a risk
+                        factor, so costs may be double-counted. Default costs
+                        come from different years and use different cost
+                        measures; they are not inflation-adjusted. These are
+                        illustrative estimates, not measured community costs.
+                      </p>
+                    )}
+                    <details className="wb-cost-sources">
+                      <summary>Default annual cost sources</summary>
+                      <ul>
+                        {run.rows.map(({ outcome }) => (
+                          <li key={outcome}>
+                            <strong>{OUTCOMES[outcome]}:</strong>{" "}
+                            {dollars.format(Number(COSTS[outcome].amount))} (
+                            {COSTS[outcome].year} dollars),{" "}
+                            <a
+                              href={COSTS[outcome].url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              {COSTS[outcome].source}
+                            </a>
+                            .
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  </>
+                }
+                <p className="wb-disclaimer">
+                  Predictions are uncertain and reflect associations across
+                  census tracts; they do not establish that changing a site will
+                  cause a health outcome. They are not clinical diagnoses.
+                </p>
+                <div className="wb-results-actions">
+                  <a href="#scorecard">
+                    View{" "}
+                    {run.mode === "compare" ? "existing and proposed " : ""}
+                    greenspace form scorecard ↓
+                  </a>
+                </div>
+              </>
+            ) : (
+              <p className="wb-empty">
+                Select your plans, site and outcomes, then run a prediction. No
+                example results are shown as model output.
+              </p>
+            )}
+          </section>
+          {run ? (
+            <Scorecard
+              before={run.rows[0].before.landscape_metrics}
+              after={run.rows[0].after?.landscape_metrics}
+            />
+          ) : (
+            <section className="wb-card">
+              <div className="wb-card-heading">
+                <div>
+                  <h2>Greenspace form scorecard</h2>
+                  <p>
+                    Six morphology metrics, ranked weakest first, with design
+                    moves to improve each
+                  </p>
+                </div>
+              </div>
+              <p className="wb-empty">
+                Run a prediction to see the scorecard and design guidance.
+              </p>
+            </section>
+          )}
+          <section className="wb-card" id="cite">
+            <div className="wb-card-heading">
+              <div>
+                <h2>About the model</h2>
+                <p>Please cite this paper when you use HEAL results</p>
+              </div>
+            </div>
+            <div className="wb-citation">
+              <blockquote>{CITATION}</blockquote>
+              <div>
+                <a
+                  href="https://doi.org/10.1016/j.landurbplan.2023.104990"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Read the paper ↗
+                </a>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(CITATION);
+                      setCopyStatus("Citation copied.");
+                    } catch {
+                      setCopyStatus(
+                        "Could not copy the citation; please select the text above.",
+                      );
+                    }
+                  }}
+                >
+                  Copy citation
+                </button>
+                <span role="status">{copyStatus}</span>
+              </div>
+              <p>
+                HEAL predicts reliably for neighborhood-scale sites of about
+                50–3,000 ha, with 50–30,000 residents and 5–75% greenspace. It
+                was trained on urban census tracts in Los Angeles, New York
+                City, San Antonio, Seattle and Miami. Patent pending, U.S.
+                Patent Application No. 18/400,061 (“Assessing Health Effects of
+                Landscape Designs”). Inquiries to Utah State University
+                Technology Transfer Services (techtransfer@usu.edu).
+              </p>
+            </div>
+          </section>
+        </main>
       </div>
-    </>
+    </div>
   );
 }
 

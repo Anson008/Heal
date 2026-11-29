@@ -24,6 +24,29 @@ def test_adds_area_and_warnings(client, png):
     assert any("50-3000 ha" in note for note in body["warnings"])
 
 
+def test_returns_the_landscape_metrics_used_by_the_model(client, png, monkeypatch):
+    from service import predict
+
+    original = predict.landscape.metrics
+    calls = []
+
+    def measure(image):
+        result = original(image)
+        calls.append(result)
+        return result
+
+    monkeypatch.setattr(predict.landscape, "metrics", measure)
+    response = post(client, png)
+
+    assert response.status_code == 200
+    assert len(calls) == 1
+    assert response.json()["landscape_metrics"] == pytest.approx(calls[0])
+    assert response.json()["landscape_metrics"]["PLAND"] == 50.0
+    assert set(response.json()["landscape_metrics"]) == {
+        "CA", "PLAND", "PD", "AREA_MN_Me", "SHAPE_AM", "COHESION", "AI"
+    }
+
+
 def _spatial_bundle():
     """A bundle whose kriging sits on one tract, with a 10 km fitted range."""
     from types import SimpleNamespace
