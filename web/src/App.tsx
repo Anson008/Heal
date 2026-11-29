@@ -3,8 +3,14 @@ import { predict } from "./api";
 import FeedbackModal from "./FeedbackModal";
 import Tutorial, { type TutorialStep } from "./Tutorial";
 import { useNavigate } from "./Router";
+import SettingsModal from "./SettingsModal";
 import Scorecard from "./GreenspaceScorecard";
 import { METRICS, type Metrics } from "./scorecard";
+import {
+  getTutorialOnLaunch,
+  loadTutorialOnLaunch,
+  saveTutorialOnLaunch,
+} from "./appSettings";
 import {
   calculateImpact,
   calculateBurden,
@@ -337,7 +343,7 @@ function PlanPreview({
   const scaleMeters = [1, 2, 5, 10].reduce(
     (best, value) =>
       Math.abs(value * scaleMagnitude - scaleTarget) <
-        Math.abs(best - scaleTarget)
+      Math.abs(best - scaleTarget)
         ? value * scaleMagnitude
         : best,
     scaleMagnitude,
@@ -404,9 +410,45 @@ function App() {
   const [loading, setLoading] = useState(false);
   const [showMask, setShowMask] = useState(true);
   const [showFeedback, setShowFeedback] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [tutorial, setTutorial] = useState(() => {
+    if (import.meta.env.MODE === "desktop") {
+      return { showOnLaunch: true, open: false };
+    }
+    const showOnLaunch = getTutorialOnLaunch();
+    return { showOnLaunch, open: showOnLaunch };
+  });
+  const [settingsReady, setSettingsReady] = useState(
+    import.meta.env.MODE !== "desktop",
+  );
+  const [settingsError, setSettingsError] = useState<string | null>(null);
   const [copyStatus, setCopyStatus] = useState("");
   const [costs, setCosts] = useState(INITIAL_COSTS);
   const [editingCost, setEditingCost] = useState<Outcome | null>(null);
+
+  useEffect(() => {
+    if (import.meta.env.MODE !== "desktop") return;
+    let active = true;
+    loadTutorialOnLaunch()
+      .then((showOnLaunch) => {
+        if (!active) return;
+        setTutorial({ showOnLaunch, open: showOnLaunch });
+        setSettingsReady(true);
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        setSettingsError(
+          err instanceof Error
+            ? `Could not load application settings: ${err.message}`
+            : "Could not load application settings.",
+        );
+        setTutorial({ showOnLaunch: true, open: true });
+        setSettingsReady(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -501,32 +543,32 @@ function App() {
 
   const warnings = run
     ? [
-      ...new Set(
-        run.rows.flatMap((row) => [
-          ...row.before.warnings,
-          ...(row.after?.warnings ?? []),
-        ]),
-      ),
-    ]
+        ...new Set(
+          run.rows.flatMap((row) => [
+            ...row.before.warnings,
+            ...(row.after?.warnings ?? []),
+          ]),
+        ),
+      ]
     : [];
   const impactRows =
     run?.mode === "compare"
       ? run.rows.map((row) => {
-        if (!row.after)
-          throw new Error("Comparison is missing a proposed prediction.");
-        return calculateImpact(
-          row.before.prediction,
-          row.after.prediction,
-          parseCost(costs[row.outcome]),
-        );
-      })
+          if (!row.after)
+            throw new Error("Comparison is missing a proposed prediction.");
+          return calculateImpact(
+            row.before.prediction,
+            row.after.prediction,
+            parseCost(costs[row.outcome]),
+          );
+        })
       : [];
   const impactTotal = totalImpact(impactRows);
   const burdenRows =
     run?.mode === "single"
       ? run.rows.map((row) =>
-        calculateBurden(row.before.prediction, parseCost(costs[row.outcome])),
-      )
+          calculateBurden(row.before.prediction, parseCost(costs[row.outcome])),
+        )
       : [];
   const burdenTotal = totalBurden(burdenRows);
   const leadingSavings = impactRows.reduce<{
@@ -535,8 +577,8 @@ function App() {
   } | null>(
     (best, row, index) =>
       row.savings !== null &&
-        row.savings > 0 &&
-        (best === null || row.savings > best.savings)
+      row.savings > 0 &&
+      (best === null || row.savings > best.savings)
         ? { index, savings: row.savings }
         : best,
     null,
@@ -581,15 +623,52 @@ function App() {
           <span>Health Effect Assessment of Landscape</span>
         </button>
         <nav aria-label="Workbench navigation">
+          <button
+            type="button"
+            disabled={!settingsReady}
+            onClick={() => setSettingsOpen(true)}
+          >
+            Settings
+          </button>
           <button onClick={() => setShowFeedback(true)}>Feedback</button>
           <a href="#cite">Cite HEAL</a>
         </nav>
       </header>
+      <SettingsModal
+        open={settingsOpen}
+        showTutorialOnLaunch={tutorial.showOnLaunch}
+        error={settingsError}
+        onTutorialOnLaunchChange={async (enabled) => {
+          try {
+            await saveTutorialOnLaunch(enabled);
+            setTutorial((current) => ({
+              ...current,
+              showOnLaunch: enabled,
+            }));
+            setSettingsError(null);
+          } catch (err) {
+            setSettingsError(
+              err instanceof Error
+                ? `Could not save application settings: ${err.message}`
+                : "Could not save application settings.",
+            );
+          }
+        }}
+        onStartTutorial={() => {
+          setSettingsOpen(false);
+          setTutorial((current) => ({ ...current, open: true }));
+        }}
+        onClose={() => setSettingsOpen(false)}
+      />
       <FeedbackModal
         open={showFeedback}
         onClose={() => setShowFeedback(false)}
       />
-      <Tutorial steps={STEPS} />
+      <Tutorial
+        steps={STEPS}
+        open={tutorial.open}
+        onClose={() => setTutorial((current) => ({ ...current, open: false }))}
+      />
       <div className="wb-shell">
         <div className="wb-tool">
           <div className="wb-column-label">Tool · inputs</div>
@@ -1125,13 +1204,13 @@ function App() {
                     {(run.mode === "compare"
                       ? impactTotal.savings === null
                       : burdenTotal.annualCost === null) && (
-                        <p className="wb-impact-error" role="alert">
-                          Enter a non-negative cost for each outcome that produces
-                          a finite{" "}
-                          {run.mode === "compare" ? "savings" : "annual cost"}{" "}
-                          estimate.
-                        </p>
-                      )}
+                      <p className="wb-impact-error" role="alert">
+                        Enter a non-negative cost for each outcome that produces
+                        a finite{" "}
+                        {run.mode === "compare" ? "savings" : "annual cost"}{" "}
+                        estimate.
+                      </p>
+                    )}
                     {run.mode === "compare" ? (
                       <p className="wb-disclaimer">
                         Fewer residents = (existing prevalence − proposed

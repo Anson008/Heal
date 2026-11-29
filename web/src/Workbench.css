@@ -141,10 +141,48 @@
   text-decoration: none;
 }
 
+.wb-header nav button {
+  cursor: pointer;
+}
+
 .wb-header nav a:hover,
 .wb-header nav button:hover,
 .wb-citation button:hover {
   border-color: var(--wb-leaf);
+}
+
+.app-settings__toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #f2f5ee;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.app-settings__toggle input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: #7cc35c;
+}
+
+.app-settings__description {
+  margin: 10px 0 16px;
+}
+
+.app-settings__start {
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 8px;
+  padding: 8px 12px;
+  color: #f2f5ee;
+  background: rgba(255, 255, 255, 0.06);
+  cursor: pointer;
+}
+
+.app-settings__start:hover,
+.app-settings__start:focus-visible {
+  border-color: #7cc35c;
 }
 
 .wb-shell {

@@ -9,7 +9,7 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 
-from platformdirs import user_log_dir
+from platformdirs import user_config_dir, user_log_dir
 
 APP_NAME = "HEALTool"
 FROZEN = getattr(sys, "frozen", False)
@@ -48,9 +48,11 @@ from fastapi.staticfiles import StaticFiles  # noqa: E402
 from starlette.exceptions import HTTPException as StarletteHTTPException  # noqa: E402
 
 from service.main import app as api_app  # noqa: E402
+from app_settings import get_tutorial_on_launch, set_tutorial_on_launch  # noqa: E402
 
 DEFAULT_WEB_DIR = BUNDLE_DIR / "web" if FROZEN else API_DIR.parent / "web" / "dist"
 WEB_DIR = Path(os.environ.get("WEB_DIST_DIR", DEFAULT_WEB_DIR))
+SETTINGS_PATH = Path(user_config_dir(APP_NAME, appauthor=False)) / "settings.json"
 
 
 class SpaFiles(StaticFiles):
@@ -91,6 +93,12 @@ def free_port() -> int:
 
 class Api:
     """Exposed to the page as window.pywebview.api."""
+
+    def get_tutorial_on_launch(self) -> bool:
+        return get_tutorial_on_launch(SETTINGS_PATH)
+
+    def set_tutorial_on_launch(self, enabled: bool) -> None:
+        set_tutorial_on_launch(SETTINGS_PATH, enabled)
 
     def open_external(self, url: str) -> None:
         if url.startswith(("http://", "https://")):
