@@ -58,7 +58,7 @@ test("comparison renders both plan measurements and scores for all six metrics",
   assert.equal((html.match(/class="wb-score-top"/g) ?? []).length, 6);
   assert.match(html, /<strong>44\.6<\/strong> %<span class="wb-score-previous"> · was 18\.6<\/span>/);
   assert.match(html, /existing score 16, proposed score 84 out of 100/);
-  assert.match(html, /Approximate reference score: <strong>84\/100<\/strong> <span class="wb-score-delta-up">\(\+68 pts\)<\/span>/);
+  assert.match(html, /Healthier than <strong>84%<\/strong> of neighborhoods <span class="wb-score-delta-up">\(\+68 pts\)<\/span>/);
 });
 
 test("single plan renders without comparison labels", () => {
