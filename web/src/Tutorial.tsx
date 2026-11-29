@@ -18,12 +18,24 @@ const SPOTLIGHT_PAD = 10;
 const CARD_WIDTH = 340;
 const GAP = 16;
 
-export default function Tutorial({ steps }: { steps: TutorialStep[] }) {
-  const [active, setActive] = useState(() => steps.length > 0);
+export default function Tutorial({
+  steps,
+  open,
+  onClose,
+}: {
+  steps: TutorialStep[];
+  open: boolean;
+  onClose: () => void;
+}) {
   const [index, setIndex] = useState(0);
   const [rect, setRect] = useState<DOMRect | null>(null);
 
   const step = steps[index];
+
+  const finish = useCallback(() => {
+    setIndex(0);
+    onClose();
+  }, [onClose]);
 
   const measure = useCallback(() => {
     if (!step) return;
@@ -32,52 +44,47 @@ export default function Tutorial({ steps }: { steps: TutorialStep[] }) {
   }, [step]);
 
   useLayoutEffect(() => {
-    if (!active || !step) return;
+    if (!open || !step) return;
 
     const el = document.querySelector<HTMLElement>(step.selector);
     el?.scrollIntoView({ block: "center", behavior: "smooth" });
 
-    measure();
+    const frame = window.requestAnimationFrame(measure);
     const timer = window.setTimeout(measure, 360);
     window.addEventListener("resize", measure);
     window.addEventListener("scroll", measure, true);
     return () => {
+      window.cancelAnimationFrame(frame);
       window.clearTimeout(timer);
       window.removeEventListener("resize", measure);
       window.removeEventListener("scroll", measure, true);
     };
-  }, [active, step, measure]);
-
-  const finish = useCallback(() => {
-    setActive(false);
-  }, []);
+  }, [open, step, measure]);
 
   const next = useCallback(() => {
-    setIndex((i) => {
-      if (i >= steps.length - 1) {
-        finish();
-        return i;
-      }
-      return i + 1;
-    });
-  }, [steps.length, finish]);
+    if (index >= steps.length - 1) {
+      finish();
+      return;
+    }
+    setIndex((i) => i + 1);
+  }, [finish, index, steps.length]);
 
   useEffect(() => {
-    if (!active || !step?.dismissOnClick) return;
+    if (!open || !step?.dismissOnClick) return;
     const el = document.querySelector<HTMLElement>(step.selector);
     if (!el) return;
     el.addEventListener("click", finish);
     return () => el.removeEventListener("click", finish);
-  }, [active, step, finish]);
+  }, [open, step, finish]);
 
   useEffect(() => {
-    if (!active) return;
+    if (!open) return;
     document.documentElement.classList.add("tut-lock");
     return () => document.documentElement.classList.remove("tut-lock");
-  }, [active]);
+  }, [open]);
 
   useEffect(() => {
-    if (!active) return;
+    if (!open) return;
     function onKey(e: KeyboardEvent) {
       if (e.key === "Escape") {
         finish();
@@ -95,9 +102,9 @@ export default function Tutorial({ steps }: { steps: TutorialStep[] }) {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active, finish, next]);
+  }, [open, finish, next]);
 
-  if (!active || !step) return null;
+  if (!open || !step) return null;
 
   const isLast = index >= steps.length - 1;
 
