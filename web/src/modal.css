@@ -1,5 +1,4 @@
-/* Self-contained, same reasoning as navbar.css: shared across pages with
-   different themes, so it carries its own dark palette. */
+/* Self-contained modal styling keeps the overlay palette independent of the workbench theme. */
 
 .modal-overlay {
   position: fixed;

@@ -589,9 +589,7 @@ select:focus-visible {
   line-height: 1.55;
 }
 
-/* Modal and Navbar styles now live in modal.css and navbar.css, imported
-   directly by those components so they work regardless of which page
-   mounts them. */
+/* Modal styles live in modal.css, imported directly by FeedbackModal. */
 
 /* ---------- Info tooltip ---------- */
 
