@@ -332,13 +332,20 @@ function PlanPreview({
     };
   }, [file, showMask]);
   const scaleTarget = widthMeters === undefined ? 0 : widthMeters / 4;
-  const scaleMagnitude = scaleTarget > 0 ? 10 ** Math.floor(Math.log10(scaleTarget)) : 1;
-  const scaleMeters = [1, 2, 5, 10].reduce((best, value) =>
-    Math.abs(value * scaleMagnitude - scaleTarget) < Math.abs(best - scaleTarget)
-      ? value * scaleMagnitude
-      : best, scaleMagnitude);
+  const scaleMagnitude =
+    scaleTarget > 0 ? 10 ** Math.floor(Math.log10(scaleTarget)) : 1;
+  const scaleMeters = [1, 2, 5, 10].reduce(
+    (best, value) =>
+      Math.abs(value * scaleMagnitude - scaleTarget) <
+        Math.abs(best - scaleTarget)
+        ? value * scaleMagnitude
+        : best,
+    scaleMagnitude,
+  );
   return (
-    <div className={`wb-plan${widthMeters !== undefined ? " wb-plan--single" : ""}`}>
+    <div
+      className={`wb-plan${widthMeters !== undefined ? " wb-plan--single" : ""}`}
+    >
       <div className="wb-plan-title">
         <span
           className={`wb-plan-swatch ${label === "Proposed" ? "wb-plan-swatch--proposed" : "wb-plan-swatch--existing"}`}
@@ -357,8 +364,12 @@ function PlanPreview({
         />
         {widthMeters !== undefined && (
           <div className="wb-plan-scale">
-            <i style={{ width: `${scaleMeters / widthMeters * 100}%` }} />
-            <span>{scaleMeters >= 1000 ? `${scaleMeters / 1000} km` : `${scaleMeters} m`}</span>
+            <i style={{ width: `${(scaleMeters / widthMeters) * 100}%` }} />
+            <span>
+              {scaleMeters >= 1000
+                ? `${scaleMeters / 1000} km`
+                : `${scaleMeters} m`}
+            </span>
           </div>
         )}
       </div>
@@ -490,46 +501,54 @@ function App() {
 
   const warnings = run
     ? [
-        ...new Set(
-          run.rows.flatMap((row) => [
-            ...row.before.warnings,
-            ...(row.after?.warnings ?? []),
-          ]),
-        ),
-      ]
+      ...new Set(
+        run.rows.flatMap((row) => [
+          ...row.before.warnings,
+          ...(row.after?.warnings ?? []),
+        ]),
+      ),
+    ]
     : [];
   const impactRows =
     run?.mode === "compare"
       ? run.rows.map((row) => {
-          if (!row.after)
-            throw new Error("Comparison is missing a proposed prediction.");
-          return calculateImpact(
-            row.before.prediction,
-            row.after.prediction,
-            parseCost(costs[row.outcome]),
-          );
-        })
+        if (!row.after)
+          throw new Error("Comparison is missing a proposed prediction.");
+        return calculateImpact(
+          row.before.prediction,
+          row.after.prediction,
+          parseCost(costs[row.outcome]),
+        );
+      })
       : [];
   const impactTotal = totalImpact(impactRows);
-  const burdenRows = run?.mode === "single"
-    ? run.rows.map((row) => calculateBurden(row.before.prediction, parseCost(costs[row.outcome])))
-    : [];
+  const burdenRows =
+    run?.mode === "single"
+      ? run.rows.map((row) =>
+        calculateBurden(row.before.prediction, parseCost(costs[row.outcome])),
+      )
+      : [];
   const burdenTotal = totalBurden(burdenRows);
-  const leadingSavings = impactRows.reduce<{ index: number; savings: number } | null>(
+  const leadingSavings = impactRows.reduce<{
+    index: number;
+    savings: number;
+  } | null>(
     (best, row, index) =>
       row.savings !== null &&
-      row.savings > 0 &&
-      (best === null || row.savings > best.savings)
+        row.savings > 0 &&
+        (best === null || row.savings > best.savings)
         ? { index, savings: row.savings }
         : best,
     null,
   );
   const maxSavings = impactRows.reduce(
-    (max, row) => row.savings === null ? max : Math.max(max, Math.abs(row.savings)),
+    (max, row) =>
+      row.savings === null ? max : Math.max(max, Math.abs(row.savings)),
     0,
   );
   const maxAnnualCost = burdenRows.reduce(
-    (max, row) => row.annualCost === null ? max : Math.max(max, Math.abs(row.annualCost)),
+    (max, row) =>
+      row.annualCost === null ? max : Math.max(max, Math.abs(row.annualCost)),
     0,
   );
   const tenYearTotal = tenYearSavings(impactTotal.savings);
@@ -539,7 +558,11 @@ function App() {
       className="wb-cost-input"
       type="text"
       inputMode="decimal"
-      value={editingCost === outcome ? unformatCost(costs[outcome]) : formatCost(costs[outcome])}
+      value={
+        editingCost === outcome
+          ? unformatCost(costs[outcome])
+          : formatCost(costs[outcome])
+      }
       aria-label={`Annual cost per person, ${OUTCOMES[outcome]}`}
       aria-invalid={parseCost(costs[outcome]) === null}
       onFocus={() => setEditingCost(outcome)}
@@ -611,7 +634,10 @@ function App() {
                     Single plan
                   </button>
                 </div>
-                <div className={`wb-uploads${mode === "single" ? " wb-uploads--single" : ""}`} data-tut="imagery">
+                <div
+                  className={`wb-uploads${mode === "single" ? " wb-uploads--single" : ""}`}
+                  data-tut="imagery"
+                >
                   {mode === "compare" ? (
                     <>
                       <ImageInput
@@ -724,7 +750,9 @@ function App() {
                 <button className="wb-primary" type="submit" data-tut="submit">
                   {loading ? "Running prediction…" : "Run prediction →"}
                 </button>
-                <small>Random forest + spatial Gaussian process (Wang et al., 2024)</small>
+                <small>
+                  Random forest + spatial Gaussian process (Wang et al., 2024)
+                </small>
               </div>
             </fieldset>
           </form>
@@ -851,8 +879,10 @@ function App() {
                         counted cases
                       </strong>{" "}
                       in an illustrative community of{" "}
-                      <strong>{COMMUNITY_POPULATION.toLocaleString()} residents</strong>.
-                      {" "}At the entered annual costs, this corresponds to{" "}
+                      <strong>
+                        {COMMUNITY_POPULATION.toLocaleString()} residents
+                      </strong>
+                      . At the entered annual costs, this corresponds to{" "}
                       {impactTotal.savings === null ? (
                         "an unavailable cost estimate until all costs are valid"
                       ) : (
@@ -862,12 +892,18 @@ function App() {
                           healthcare spending per year
                         </strong>
                       )}
-                      {impactTotal.savings !== null && impactTotal.savings > 0 &&
+                      {impactTotal.savings !== null &&
+                        impactTotal.savings > 0 &&
                         leadingSavings !== null && (
-                          <>, with the largest individual savings from{" "}
-                            {OUTCOMES[run.rows[leadingSavings.index].outcome].toLowerCase()}{" "}
-                            ({dollars.format(leadingSavings.savings)})</>
-                        )}. These are differences in prevalence summed across
+                          <>
+                            , with the largest individual savings from{" "}
+                            {OUTCOMES[
+                              run.rows[leadingSavings.index].outcome
+                            ].toLowerCase()}{" "}
+                            ({dollars.format(leadingSavings.savings)})
+                          </>
+                        )}
+                      . These are differences in prevalence summed across
                       outcomes, not unique people or proven effects of the plan.
                     </p>
                   </>
@@ -877,19 +913,26 @@ function App() {
                     <div className="wb-impact-headlines">
                       <div className="wb-impact-money">
                         <span>ANNUAL HEALTHCARE COST OF THESE CONDITIONS</span>
-                        <strong>{burdenTotal.annualCost === null ? "Unavailable" : dollars.format(burdenTotal.annualCost)}</strong>
+                        <strong>
+                          {burdenTotal.annualCost === null
+                            ? "Unavailable"
+                            : dollars.format(burdenTotal.annualCost)}
+                        </strong>
                         <small>Add a proposed plan to see savings</small>
                       </div>
                       <div>
                         <span>RESIDENTS AFFECTED</span>
-                        <strong>{residents.format(burdenTotal.affectedResidents)}</strong>
+                        <strong>
+                          {residents.format(burdenTotal.affectedResidents)}
+                        </strong>
                         <small>sum across counted conditions</small>
                       </div>
                     </div>
                     <p className="wb-impact-story">
                       For a single plan, HEAL reports estimated prevalence for
-                      each selected outcome. Switch to <strong>Compare two plans</strong>{" "}
-                      to estimate differences associated with a design change.
+                      each selected outcome. Switch to{" "}
+                      <strong>Compare two plans</strong> to estimate differences
+                      associated with a design change.
                     </p>
                   </>
                 )}
@@ -899,7 +942,9 @@ function App() {
                       <tr>
                         <th>Outcome</th>
                         <th>
-                          {run.mode === "compare" ? "Existing" : "Predicted prevalence"}
+                          {run.mode === "compare"
+                            ? "Existing"
+                            : "Predicted prevalence"}
                         </th>
                         {run.mode === "compare" && (
                           <>
@@ -955,18 +1000,30 @@ function App() {
                                     <td>
                                       {residents.format(impact.fewerResidents)}
                                     </td>
+                                    <td>{costInput(outcome)}</td>
                                     <td>
-                                      {costInput(outcome)}
-                                    </td>
-                                    <td>
-                                      {impact.savings === null
-                                        ? "Unavailable"
-                                        : <div className={`wb-savings ${impact.savings > 0 ? "wb-savings--positive" : "wb-savings--nonpositive"}`}>
-                                            <span className="wb-savings-track" aria-hidden="true">
-                                              <span className="wb-savings-bar" style={{ width: `${savingsBarPercent(impact.savings, maxSavings)}%` }} />
-                                            </span>
-                                            <span>{dollars.format(impact.savings)}</span>
-                                          </div>}
+                                      {impact.savings === null ? (
+                                        "Unavailable"
+                                      ) : (
+                                        <div
+                                          className={`wb-savings ${impact.savings > 0 ? "wb-savings--positive" : "wb-savings--nonpositive"}`}
+                                        >
+                                          <span
+                                            className="wb-savings-track"
+                                            aria-hidden="true"
+                                          >
+                                            <span
+                                              className="wb-savings-bar"
+                                              style={{
+                                                width: `${savingsBarPercent(impact.savings, maxSavings)}%`,
+                                              }}
+                                            />
+                                          </span>
+                                          <span>
+                                            {dollars.format(impact.savings)}
+                                          </span>
+                                        </div>
+                                      )}
                                     </td>
                                   </>
                                 );
@@ -975,17 +1032,35 @@ function App() {
                               <>
                                 <td aria-hidden="true"></td>
                                 <td aria-hidden="true"></td>
-                                <td>{residents.format(burdenRows[index].affectedResidents)}</td>
+                                <td>
+                                  {residents.format(
+                                    burdenRows[index].affectedResidents,
+                                  )}
+                                </td>
                                 <td>{costInput(outcome)}</td>
                                 <td>
-                                  {burdenRows[index].annualCost === null
-                                    ? "Unavailable"
-                                    : <div className="wb-savings wb-annual-cost">
-                                        <span className="wb-savings-track" aria-hidden="true">
-                                          <span className="wb-savings-bar" style={{ width: `${savingsBarPercent(burdenRows[index].annualCost, maxAnnualCost)}%` }} />
-                                        </span>
-                                        <span>{dollars.format(burdenRows[index].annualCost)}</span>
-                                      </div>}
+                                  {burdenRows[index].annualCost === null ? (
+                                    "Unavailable"
+                                  ) : (
+                                    <div className="wb-savings wb-annual-cost">
+                                      <span
+                                        className="wb-savings-track"
+                                        aria-hidden="true"
+                                      >
+                                        <span
+                                          className="wb-savings-bar"
+                                          style={{
+                                            width: `${savingsBarPercent(burdenRows[index].annualCost, maxAnnualCost)}%`,
+                                          }}
+                                        />
+                                      </span>
+                                      <span>
+                                        {dollars.format(
+                                          burdenRows[index].annualCost,
+                                        )}
+                                      </span>
+                                    </div>
+                                  )}
                                 </td>
                               </>
                             )}
@@ -993,28 +1068,46 @@ function App() {
                         ),
                       )}
                     </tbody>
-                      <tfoot>
-                        <tr>
-                          <th scope="row">Total</th>
-                          <td></td>
-                          <td></td>
-                          <td></td>
-                          <td>
-                            {residents.format(run.mode === "compare" ? impactTotal.fewerResidents : burdenTotal.affectedResidents)}
-                          </td>
-                          <td></td>
-                          <td>
-                            {run.mode === "compare"
-                              ? impactTotal.savings === null
-                                ? "Unavailable"
-                                : <span className={impactTotal.savings > 0 ? "wb-savings--positive" : "wb-savings--nonpositive"}>{dollars.format(impactTotal.savings)}</span>
-                              : burdenTotal.annualCost === null ? "Unavailable" : dollars.format(burdenTotal.annualCost)}
-                          </td>
-                        </tr>
-                      </tfoot>
+                    <tfoot>
+                      <tr>
+                        <th scope="row">Total</th>
+                        <td></td>
+                        <td></td>
+                        <td></td>
+                        <td>
+                          {residents.format(
+                            run.mode === "compare"
+                              ? impactTotal.fewerResidents
+                              : burdenTotal.affectedResidents,
+                          )}
+                        </td>
+                        <td></td>
+                        <td>
+                          {run.mode === "compare" ? (
+                            impactTotal.savings === null ? (
+                              "Unavailable"
+                            ) : (
+                              <span
+                                className={
+                                  impactTotal.savings > 0
+                                    ? "wb-savings--positive"
+                                    : "wb-savings--nonpositive"
+                                }
+                              >
+                                {dollars.format(impactTotal.savings)}
+                              </span>
+                            )
+                          ) : burdenTotal.annualCost === null ? (
+                            "Unavailable"
+                          ) : (
+                            dollars.format(burdenTotal.annualCost)
+                          )}
+                        </td>
+                      </tr>
+                    </tfoot>
                   </table>
                 </div>
-                {(
+                {
                   <>
                     <div className="wb-table-actions">
                       <button
@@ -1029,32 +1122,43 @@ function App() {
                         ? "Bars show each amount's magnitude relative to the largest savings or cost increase."
                         : "Bars show annual cost relative to the largest annual cost."}
                     </p>
-                    {(run.mode === "compare" ? impactTotal.savings === null : burdenTotal.annualCost === null) && (
-                      <p className="wb-impact-error" role="alert">
-                        Enter a non-negative cost for each outcome that produces
-                        a finite {run.mode === "compare" ? "savings" : "annual cost"} estimate.
+                    {(run.mode === "compare"
+                      ? impactTotal.savings === null
+                      : burdenTotal.annualCost === null) && (
+                        <p className="wb-impact-error" role="alert">
+                          Enter a non-negative cost for each outcome that produces
+                          a finite{" "}
+                          {run.mode === "compare" ? "savings" : "annual cost"}{" "}
+                          estimate.
+                        </p>
+                      )}
+                    {run.mode === "compare" ? (
+                      <p className="wb-disclaimer">
+                        Fewer residents = (existing prevalence − proposed
+                        prevalence) × {COMMUNITY_POPULATION.toLocaleString()} /
+                        100. Savings multiply that difference by the entered
+                        annual cost per person. Negative figures indicate more
+                        cases or higher costs. These are illustrative estimates
+                        of differences in prevalence, not new cases per year or
+                        proven savings. Totals sum outcomes, not unique people;
+                        conditions can overlap and physical inactivity is a risk
+                        factor, so costs may be double-counted. Default costs
+                        come from different years and use different cost
+                        measures; they are not inflation-adjusted.
+                      </p>
+                    ) : (
+                      <p className="wb-disclaimer">
+                        Residents affected = predicted prevalence ×{" "}
+                        {COMMUNITY_POPULATION.toLocaleString()} / 100. Annual
+                        cost multiplies that estimate by the entered annual cost
+                        per person. Totals sum outcomes, not unique people;
+                        conditions can overlap and physical inactivity is a risk
+                        factor, so costs may be double-counted. Default costs
+                        come from different years and use different cost
+                        measures; they are not inflation-adjusted. These are
+                        illustrative estimates, not measured community costs.
                       </p>
                     )}
-                    {run.mode === "compare" ? <p className="wb-disclaimer">
-                      Fewer residents = (existing prevalence − proposed
-                      prevalence) × {COMMUNITY_POPULATION.toLocaleString()} /
-                      100. Savings multiply that difference by the entered
-                      annual cost per person. Negative figures indicate more
-                      cases or higher costs. These are illustrative estimates of
-                      differences in prevalence, not new cases per year or
-                      proven savings. Totals sum outcomes, not unique people;
-                      conditions can overlap and physical inactivity is a risk
-                      factor, so costs may be double-counted. Default costs come
-                      from different years and use different cost measures; they
-                      are not inflation-adjusted.
-                    </p> : <p className="wb-disclaimer">
-                      Residents affected = predicted prevalence × {COMMUNITY_POPULATION.toLocaleString()} / 100.
-                      Annual cost multiplies that estimate by the entered annual cost per person.
-                      Totals sum outcomes, not unique people; conditions can overlap and physical
-                      inactivity is a risk factor, so costs may be double-counted. Default costs
-                      come from different years and use different cost measures; they are not inflation-adjusted.
-                      These are illustrative estimates, not measured community costs.
-                    </p>}
                     <details className="wb-cost-sources">
                       <summary>Default annual cost sources</summary>
                       <ul>
@@ -1076,7 +1180,7 @@ function App() {
                       </ul>
                     </details>
                   </>
-                )}
+                }
                 <p className="wb-disclaimer">
                   Predictions are uncertain and reflect associations across
                   census tracts; they do not establish that changing a site will
@@ -1108,7 +1212,8 @@ function App() {
                 <div>
                   <h2>Greenspace form scorecard</h2>
                   <p>
-                    Six morphology metrics, ranked weakest first, with design moves to improve each
+                    Six morphology metrics, ranked weakest first, with design
+                    moves to improve each
                   </p>
                 </div>
               </div>
@@ -1152,10 +1257,13 @@ function App() {
                 <span role="status">{copyStatus}</span>
               </div>
               <p>
-                HEAL predicts reliably for neighborhood-scale sites of about 50–3,000 ha, with 50–30,000 residents and 5–75% greenspace. 
-                It was trained on urban census tracts in Los Angeles, New York City, San Antonio, Seattle and Miami. 
-                Patent pending, U.S. Patent Application No. 18/400,061 (“Assessing Health Effects of Landscape Designs”). 
-                Inquiries to Utah State University Technology Transfer Services (techtransfer@usu.edu).
+                HEAL predicts reliably for neighborhood-scale sites of about
+                50–3,000 ha, with 50–30,000 residents and 5–75% greenspace. It
+                was trained on urban census tracts in Los Angeles, New York
+                City, San Antonio, Seattle and Miami. Patent pending, U.S.
+                Patent Application No. 18/400,061 (“Assessing Health Effects of
+                Landscape Designs”). Inquiries to Utah State University
+                Technology Transfer Services (techtransfer@usu.edu).
               </p>
             </div>
           </section>

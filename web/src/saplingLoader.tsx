@@ -1,12 +1,7 @@
 function SaplingLoader() {
   return (
     <div className="sapling-loader" role="status" aria-label="Loading">
-      <svg
-        viewBox="0 0 100 100"
-        width="48"
-        height="48"
-        className="sapling-svg"
-      >
+      <svg viewBox="0 0 100 100" width="48" height="48" className="sapling-svg">
         <ellipse cx="50" cy="92" rx="28" ry="5" fill="#8b5e3c" opacity="0.5" />
         <line x1="50" y1="90" x2="50" y2="50" className="sapling-stem" />
         <g className="sapling-leaf sapling-leaf-left">
