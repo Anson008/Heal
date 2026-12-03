@@ -188,6 +188,8 @@ uv run pyinstaller desktop/heal_tool.spec            # package (build on each ta
 ```
 
 Logs are written to the per-user log directory (`%LOCALAPPDATA%\HEALTool\Logs` on Windows, `~/Library/Logs/HEALTool` on macOS) when running without a console.
+The startup screen shows model-loading progress and reports initialization errors;
+the prediction service is ready when the main workspace opens.
 
 ## Local build (Windows)
 

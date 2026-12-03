@@ -23,7 +23,9 @@ async def lifespan(app: FastAPI):
             config.settings.hf_token,
         )
 
-    loaded = bundles.load(config.settings.models_dir)
+    loaded = bundles.load(
+        config.settings.models_dir, getattr(app.state, "model_load_progress", None)
+    )
     print(f"loaded {len(loaded)} bundles: {', '.join(loaded)}", flush=True)
     yield
 

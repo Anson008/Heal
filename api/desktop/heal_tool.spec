@@ -17,7 +17,11 @@ a = Analysis(
     [str(api_dir / "desktop" / "app.py")],
     pathex=[str(api_dir / "src")],
     # artifacts.py reads these versions via importlib.metadata at startup.
-    datas=[(str(web_dist), "web"), (str(models), "models")]
+    datas=[
+        (str(web_dist), "web"),
+        (str(models), "models"),
+        (str(api_dir / "desktop" / "splash.html"), "desktop"),
+    ]
     + [
         item
         for package in ("numpy", "scipy", "scikit-learn", "joblib")
